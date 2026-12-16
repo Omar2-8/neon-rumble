@@ -1585,7 +1585,7 @@ function connect() {
 }
 let replaced = false;
 function onMessage(m) {
-  if (m.t === 'replaced') replaced = true;
+  if (m.t === 'replaced') { replaced = true; const s = ws; if (s) { try { s.close(); } catch { } s.onclose(); } } // don't wait for a close frame: proxies can hold it back
   else if (m.t === 's') { if (myId) onSnapshot(m); }
   else if (m.t === 'pong') {
     const now = performance.now(), rtt = now - m.c;
