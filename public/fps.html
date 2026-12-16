@@ -491,17 +491,19 @@ function buildEnv() {
   scene.environmentIntensity = .5; vmScene.environmentIntensity = .8;
 }
 // High quality: bloom on bright things (muzzle flash, explosions, lamps) and a soft vignette
-let composer = null;
+let composer = null, bloomPass = null;
 const POST = ['postprocessing/EffectComposer', 'postprocessing/RenderPass', 'postprocessing/UnrealBloomPass', 'postprocessing/OutputPass', 'postprocessing/ShaderPass', 'shaders/VignetteShader'];
 Promise.all(POST.map(n => import('three/addons/' + n + '.js'))).then(([{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }, { ShaderPass }, { VignetteShader }]) => {
   const c = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 }));
   c.addPass(new RenderPass(scene, camera));
   const vm = new RenderPass(vmScene, vmCam); vm.clear = false; vm.clearDepth = true; c.addPass(vm);
-  c.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), .38, .5, .92));
+  bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), .38, .5, .92); c.addPass(bloomPass); applyBloom();
   const vig = new ShaderPass(VignetteShader); vig.uniforms.offset.value = 1.0; vig.uniforms.darkness.value = 1.1; c.addPass(vig);
   c.addPass(new OutputPass());
   composer = c; sizeComposer();
 }).catch(e => console.warn('post-processing unavailable', e));
+// bright maps (snow) set theme.bloom higher so the lit ground does not glow over the whole screen; only flashes and blasts should bloom
+function applyBloom() { if (bloomPass) bloomPass.threshold = (MAP && MAP.theme && MAP.theme.bloom) || .92; }
 function sizeComposer() { if (composer) { composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(innerWidth, innerHeight); } }
 
 // ===================== textures =====================
@@ -1091,7 +1093,7 @@ function applyTheme(th) {
   const cx = MAP.w / 2, cz = MAP.d / 2, half = Math.max(MAP.w, MAP.d) / 2 + 6;
   sun.position.set(cx + th.sun[2][0], th.sun[2][1], cz + th.sun[2][2]); sun.target.position.set(cx, 0, cz);
   Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 1, far: 160 }); sun.shadow.camera.updateProjectionMatrix();
-  renderer.toneMappingExposure = th.exposure;
+  renderer.toneMappingExposure = th.exposure; applyBloom();
   buildEnv();
 }
 function buildWorld() { buildWorldInner(); applyGfx(); }
