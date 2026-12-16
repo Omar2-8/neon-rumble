@@ -61,7 +61,7 @@ function connect(name) {
   ws.onopen = () => ws.send(JSON.stringify({ t: 'join', name }));
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
-    if (m.t === 'replaced') replaced = true;
+    if (m.t === 'replaced') { replaced = true; const s = ws, f = s.onclose; s.onclose = null; try { s.close(); } catch { } f(); } // don't wait for a close frame: proxies can hold it back
     else if (m.t === 'welcome') { myId = m.id; W = m.W; H = m.H; document.getElementById('join').style.display = 'none'; makeStars(); }
     else if (m.t === 'full') document.getElementById('err').textContent = 'Server is full.';
     else if (m.t === 's') {

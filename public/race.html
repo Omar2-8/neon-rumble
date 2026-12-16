@@ -1781,7 +1781,7 @@ setInterval(() => send({ t: 'ping', c: performance.now(), rtt: Math.round(net.rt
 function onMsg(m) {
   switch (m.t) {
     case 's': onSnapshot(m); break;
-    case 'replaced': replaced = true; break;
+    case 'replaced': { replaced = true; const s = ws; if (s) { try { s.close(); } catch { } s.onclose(); } break; } // don't wait for a close frame: proxies can hold it back
     case 'pong': {
       const now = performance.now(), rtt = now - m.c;
       net.samples.push({ rtt, off: m.ts - (m.c + rtt / 2) }); if (net.samples.length > 10) net.samples.shift();
