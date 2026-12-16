@@ -19,14 +19,17 @@ const SD = {
 const COLORS = ['#f2c230', '#4fd16a', '#b45cf0', '#ff8a3a', '#3ae0c8', '#ff5cb8', '#9fb4ff', '#e0e0e0', '#8be04f', '#f07a9a', '#5ad1ff', '#d9a066', '#e8443a', '#3a9be8'];
 const TEAMS = [{ name: 'RED', color: '#e8443a' }, { name: 'BLUE', color: '#3a9be8' }];
 const KNIFE = WEAPONS[WI.knife];
-const KIND = { rocket: 0, grenade: 1, fireball: 2, knife: 3 };
+const KIND = { frag: 1, fireball: 2, knife: 3, flash: 4 }; // wire ids of projectiles in the snapshot's rk entries (0 was the removed rocket)
+const FRAG = WEAPONS[WI.frag], FLASH = WEAPONS[WI.flash];
+const NADE_GAP_MS = 650, FLASH_MAX_DS = 60; // min time between throws; longest blindness in tenths of a second
 const WHY = { elim: 'enemy team eliminated', bomb: 'the bomb exploded', defuse: 'bomb defused', time: 'time ran out' };
 
 const idx = ids => ids.map(id => WI[id]).filter(i => i !== undefined).sort((a, b) => a - b);
+// gr: grenades (frag + flash) are carried in this mode; Knives Only has none
 const MODES = {
-  ffa: { id: 'ffa', name: 'Free-for-all', teams: false, allowed: WEAPONS.map((w, i) => i).filter(i => !WEAPONS[i].hostOnly), kills: 25, timeMs: 8 * 60_000, respawnMs: 3000, max: 12, packs: true },
-  snd: { id: 'snd', name: 'Search & Destroy', teams: true, allowed: idx(['pistol', 'magnum', 'smg', 'ar', 'burst', 'lmg', 'shotgun', 'rail', 'knife']), target: SD.TARGET, respawnMs: 0, max: 10, packs: false },
-  knife: { id: 'knife', name: 'Knives Only', teams: false, allowed: idx(['knife']), kills: 15, timeMs: 6 * 60_000, respawnMs: 2000, max: 12, packs: true },
+  ffa: { id: 'ffa', name: 'Free-for-all', teams: false, allowed: WEAPONS.map((w, i) => i).filter(i => !WEAPONS[i].hostOnly && !WEAPONS[i].equip), kills: 25, timeMs: 8 * 60_000, respawnMs: 3000, max: 12, packs: true, gr: true },
+  snd: { id: 'snd', name: 'Search & Destroy', teams: true, allowed: idx(['pistol', 'magnum', 'smg', 'ar', 'burst', 'lmg', 'shotgun', 'rail', 'knife']), target: SD.TARGET, respawnMs: 0, max: 10, packs: false, gr: true },
+  knife: { id: 'knife', name: 'Knives Only', teams: false, allowed: idx(['knife']), kills: 15, timeMs: 6 * 60_000, respawnMs: 2000, max: 12, packs: true, gr: false },
 };
 const MODE_ORDER = ['ffa', 'snd', 'knife'];
 
@@ -112,7 +115,7 @@ class Room {
     return {
       id: nextId++, conn, name, color: COLORS.find(c => !used.has(c)) || COLORS[nextId % COLORS.length], team: -1,
       x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0, pitch: 0, w: this.M.allowed[0], hp: 100, alive: false, life: 0,
-      respawnAt: 0, invulnUntil: 0, kills: 0, deaths: 0, streak: 0, lastFire: {}, kn: KNIFE.throws, knAt: 0, lastThrow: 0,
+      respawnAt: 0, invulnUntil: 0, kills: 0, deaths: 0, streak: 0, lastFire: {}, kn: KNIFE.throws, knAt: 0, lastThrow: 0, lo: -1, nf: 0, ns: 0, lastNade: 0,
       ping: 0, fps: 0, lastMsg: Date.now(), lastSt: 0, cr: 0, useOn: false, anchor: null,
     };
   }
@@ -171,10 +174,16 @@ class Room {
     Object.assign(p, {
       x: pt[0], y: 0, z: pt[1], vx: 0, vz: 0, yaw, pitch: 0, hp: 100, alive: true, streak: 0, kn: KNIFE.throws, knAt: 0,
       invulnUntil: this.snd ? 0 : now + INVULN_MS, useOn: false, anchor: { x: pt[0], z: pt[1] },
+      nf: this.M.gr ? FRAG.count : 0, ns: this.M.gr ? FLASH.count : 0, // grenades are per life
     });
-    if (!this.allowed.has(p.w)) p.w = this.M.allowed[0];
+    p.w = this.allowed.has(p.lo) ? p.lo : this.M.allowed[0]; // start with the chosen loadout weapon (validated), else the mode's first weapon
     p.life++;
-    this.ev({ t: 'spawn', id: p.id, l: p.life, x: p.x, y: 0, z: p.z, yaw });
+    this.ev({ t: 'spawn', id: p.id, l: p.life, x: p.x, y: 0, z: p.z, yaw, w: p.w });
+  }
+  // starting weapon: a gun id string from the client, accepted only if this room allows it (never host-only, equipment or removed weapons)
+  setLoadout(p, id) {
+    const i = typeof id === 'string' && id.length < 16 && Object.hasOwn(WI, id) ? WI[id] : -1;
+    p.lo = i >= 0 && this.allowed.has(i) && !WEAPONS[i].melee ? i : -1;
   }
   // put a player who must spectate (S&D mid-round join) at their side without making them alive
   park(p) {
@@ -185,8 +194,8 @@ class Room {
   damage(t, dmg, by, w, hs, now) {
     if (!t.alive || dmg <= 0 || !this.canFight() || now < t.invulnUntil) return;
     if (by && by !== t && !this.isEnemy(by, t)) return; // no friendly fire
-    t.hp = Math.max(0, Math.round(t.hp - dmg));
-    this.ev({ t: 'hurt', id: t.id, by: by ? by.id : 0, x: by ? by.x : t.x, z: by ? by.z : t.z, hs: hs ? 1 : 0, m: WEAPONS[w] && WEAPONS[w].melee ? 1 : 0 });
+    const was = t.hp; t.hp = Math.max(0, Math.round(t.hp - dmg));
+    this.ev({ t: 'hurt', id: t.id, by: by ? by.id : 0, x: by ? by.x : t.x, z: by ? by.z : t.z, hs: hs ? 1 : 0, m: WEAPONS[w] && WEAPONS[w].melee ? 1 : 0, d: was - t.hp });
     if (t.hp <= 0) this.kill(t, by, w, hs, now);
   }
   kill(t, by, w, hs, now, bomb) {
@@ -226,13 +235,15 @@ class Room {
   spawnProjectile(p, w, o, d, kind, speed) {
     const W = WEAPONS[w], len = Math.hypot(d.x, d.y, d.z) || 1;
     kind = kind || W.projectile; speed = speed || W.speed;
-    this.projectiles.push({ id: nextId++, kind, w, owner: p.id, x: o.x, y: o.y, z: o.z, vx: d.x / len * speed, vy: d.y / len * speed + (kind === 'grenade' ? 2.5 : kind === 'knife' ? 1 : 0), vz: d.z / len * speed, age: 0 });
+    this.projectiles.push({ id: nextId++, kind, w, owner: p.id, x: o.x, y: o.y, z: o.z, vx: d.x / len * speed, vy: d.y / len * speed + (kind === 'knife' ? 1 : W.lob || 0), vz: d.z / len * speed, age: 0 });
     this.ev({ t: 'shot', id: p.id, w, o: [o.x, o.y, o.z], e: [] });
   }
   onFire(p, m, now) {
     if (!p.alive || m.l !== p.life || !this.canFight()) return;
     const W = WEAPONS[m.w];
-    if (!W || !this.allowed.has(m.w)) return;
+    if (!W) return;
+    if (W.equip) return this.throwNade(p, m, W, now);
+    if (!this.allowed.has(m.w)) return;
     const o = vec3(m.o, [p.x, p.y + 1.6, p.z]);
     if (m.throw) { // thrown knife
       if (!W.melee || p.kn <= 0 || now - p.lastThrow < 450) return;
@@ -261,6 +272,31 @@ class Room {
       this.damage(t, dmg, p, m.w, flag, now);
     }
   }
+  // frag / flashbang: counts, cooldown and the spawn point are checked here; the throw direction is the client's aim
+  throwNade(p, m, W, now) {
+    const frag = W === FRAG, k = frag ? 'nf' : 'ns';
+    if (!this.M.gr || p[k] <= 0 || now - p.lastNade < NADE_GAP_MS) return;
+    const eye = [p.x, p.y + 1.6, p.z], d = vec3(m.d, [0, 0, -1]);
+    let o = vec3(m.o, eye);
+    if (Math.hypot(o[0] - eye[0], o[1] - eye[1], o[2] - eye[2]) > 2.5) o = eye; // a modified client cannot throw from across the map
+    p[k]--; p.lastNade = now;
+    this.spawnProjectile(p, m.w, { x: o[0], y: o[1], z: o[2] }, { x: d[0], y: d[1], z: d[2] });
+  }
+  // visible from a to b, with no wall between?
+  clear(ax, ay, az, bx, by, bz) { return P.los(this.COL, { x: ax, y: ay, z: az }, { x: bx, y: by, z: bz }); }
+  // flashbang: blindness in tenths of a second per player, from distance, facing and walls (self included, teammates spared in S&D)
+  flashBang(r, owner) {
+    const out = [], R = FLASH.radius;
+    for (const p of this.players.values()) {
+      if (!p.alive || (this.snd && owner && p !== owner && p.team === owner.team)) continue;
+      const ey = p.y + (p.cr ? 1.1 : 1.6), dx = r.x - p.x, dy = r.y - ey, dz = r.z - p.z, d = Math.hypot(dx, dy, dz);
+      if (d > R || !this.clear(r.x, r.y + .15, r.z, p.x, ey, p.z)) continue;
+      const cp = Math.cos(p.pitch), dot = d < .3 ? 1 : (-Math.sin(p.yaw) * cp * dx + Math.sin(p.pitch) * dy - Math.cos(p.yaw) * cp * dz) / d;
+      const face = dot > .45 ? 1 : dot > -.2 ? .4 : .14, ds = Math.round(FLASH_MAX_DS * face * (1 - .65 * d / R));
+      if (ds >= 3) out.push([p.id, ds]);
+    }
+    this.ev({ t: 'fb', x: r2(r.x), y: r2(r.y), z: r2(r.z), b: out });
+  }
   knifeHit(r, now) {
     const t = r.hitP, owner = this.players.get(r.owner), W = WEAPONS[r.w];
     this.ev({ t: 'stick', x: r.x, y: r.y, z: r.z, h: t ? 1 : 0 });
@@ -269,12 +305,13 @@ class Room {
     this.damage(t, W.throwDmg * (head ? 1.5 : 1), owner || null, r.w, head ? 1 : 0, now);
   }
   explode(r, now) {
-    this.ev({ t: 'boom', x: r.x, y: r.y, z: r.z, k: KIND[r.kind] || 0 });
+    this.ev({ t: 'boom', x: r2(r.x), y: r2(r.y), z: r2(r.z), k: KIND[r.kind] || 0 });
     const W = WEAPONS[r.w], owner = this.players.get(r.owner);
     for (const p of this.players.values()) {
       if (!p.alive) continue;
       const d = Math.hypot(p.x - r.x, p.y + .9 - r.y, p.z - r.z);
       if (d >= W.radius) continue;
+      if (W.equip && !this.clear(r.x, r.y + .15, r.z, p.x, p.y + 1.0, p.z) && !this.clear(r.x, r.y + .15, r.z, p.x, p.y + 1.6, p.z)) continue; // frags do not go through walls
       const f = 1 - Math.max(0, d - .5) / (W.radius - .5);
       this.damage(p, W.dmg * f * (p === owner ? (W.self ?? .35) : 1), owner || null, r.w, false, now);
     }
@@ -282,37 +319,41 @@ class Room {
   stepProjectiles(dt, now) {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const r = this.projectiles[i]; r.age += dt;
-      const W = WEAPONS[r.w], owner = this.players.get(r.owner);
+      const W = WEAPONS[r.w], owner = this.players.get(r.owner), nade = W.equip;
       let boom = false;
       for (let s = 0; s < 4 && !boom; s++) {
         const h = dt / 4, px = r.x, py = r.y, pz = r.z;
-        if (r.kind === 'grenade') r.vy -= P.GRAV * .8 * h;
+        if (nade) r.vy -= P.GRAV * .8 * h;
         else if (r.kind === 'knife') r.vy -= P.GRAV * .35 * h;
         r.x += r.vx * h; r.y += r.vy * h; r.z += r.vz * h;
-        if (r.x < 0 || r.z < 0 || r.x > this.MAP.w || r.z > this.MAP.d || r.y > 30) { boom = true; break; }
-        for (const p of this.players.values()) {
+        if (nade) { // grenades bounce off the map edge and the ceiling instead of vanishing
+          if (r.x < .1 || r.x > this.MAP.w - .1) { r.x = px; r.vx *= -.5; }
+          if (r.z < .1 || r.z > this.MAP.d - .1) { r.z = pz; r.vz *= -.5; }
+          if (r.y > 30) { r.y = py; r.vy = -Math.abs(r.vy) * .3; }
+        } else if (r.x < 0 || r.z < 0 || r.x > this.MAP.w || r.z > this.MAP.d || r.y > 30) { boom = true; break; }
+        if (!nade) for (const p of this.players.values()) { // grenades roll past players: only the fuse sets them off
           if (!p.alive || (p.id === r.owner && r.age < .3) || (owner && p !== owner && !this.isEnemy(owner, p))) continue;
           const hr = W.hitR || .5;
           if (Math.hypot(p.x - r.x, p.z - r.z) < hr && r.y > p.y - hr * .5 && r.y < p.y + 1.85 + hr * .5) { boom = true; r.hitP = p; break; }
         }
         if (boom) break;
-        if (r.kind !== 'grenade') {
+        if (!nade) {
           if (r.y <= (W.hitR ? W.hitR * .4 : .05) || this.COL.some(b => r.x > b.minX && r.x < b.maxX && r.z > b.minZ && r.z < b.maxZ && r.y > b.minY && r.y < b.maxY)) boom = true;
         } else {
-          if (r.y <= .08) { r.y = .08; r.vy = Math.abs(r.vy) * .45; r.vx *= .7; r.vz *= .7; if (Math.abs(r.vy) > 1.5) this.ev({ t: 'bounce', x: r.x, y: r.y, z: r.z }); }
+          if (r.y <= .08) { r.y = .08; r.vy = Math.abs(r.vy) * .45; r.vx *= .7; r.vz *= .7; if (Math.abs(r.vy) > 1.5) this.ev({ t: 'bounce', x: r2(r.x), y: r2(r.y), z: r2(r.z) }); }
           for (const b of this.COL) {
             if (!(r.x > b.minX && r.x < b.maxX && r.z > b.minZ && r.z < b.maxZ && r.y > b.minY && r.y < b.maxY)) continue;
             const wasInX = px > b.minX && px < b.maxX, wasInZ = pz > b.minZ && pz < b.maxZ;
             r.x = px; r.y = py; r.z = pz;
             if (!wasInX) r.vx *= -.5; else if (!wasInZ) r.vz *= -.5; else { r.vy = py >= b.maxY ? Math.abs(r.vy) * .45 : -Math.abs(r.vy) * .5; r.vx *= .7; r.vz *= .7; }
-            this.ev({ t: 'bounce', x: r.x, y: r.y, z: r.z });
+            this.ev({ t: 'bounce', x: r2(r.x), y: r2(r.y), z: r2(r.z) });
             break;
           }
         }
       }
-      if (boom || r.age > (r.kind === 'grenade' ? W.fuse : 4)) {
+      if (boom || r.age > (nade ? W.fuse : 4)) {
         this.projectiles.splice(i, 1);
-        if (r.kind === 'knife') this.knifeHit(r, now); else this.explode(r, now);
+        if (r.kind === 'knife') this.knifeHit(r, now); else if (r.kind === 'flash') this.flashBang(r, owner); else this.explode(r, now);
       }
     }
   }
@@ -432,7 +473,7 @@ class Room {
     for (const p of this.players.values()) {
       if (!p.alive || Math.hypot(p.x - b.x, p.y + .9 - b.y, p.z - b.z) >= SD.BLAST_R) continue;
       this.ev({ t: 'hurt', id: p.id, by: 0, x: b.x, z: b.z, hs: 0, m: 0 });
-      this.kill(p, null, WI.rocket, 0, now, true);
+      this.kill(p, null, -1, 0, now, true);
     }
   }
   // plant / defuse: server-authoritative progress while E is held
@@ -516,10 +557,11 @@ class Room {
   }
 
   // ---------- join / leave ----------
-  join(conn, name, now) {
+  join(conn, name, now, lo) {
     const used = new Set([...this.players.values()].map(p => p.name));
     if (used.has(name)) { const base = name.slice(0, 11); for (let i = 2; i < 100 && used.has(name); i++) name = `${base}#${i}`; }
     const me = this.makePlayer(name, conn);
+    this.setLoadout(me, lo);
     const gh = this.ghosts.get(name);
     const back = !!(gh && gh.matchId === this.matchId && now < gh.until);
     if (back) { me.kills = gh.kills; me.deaths = gh.deaths; this.ghosts.delete(name); }
@@ -534,7 +576,7 @@ class Room {
     else this.spawn(me, now);
     conn.send({
       t: 'welcome', id: me.id, name, l: me.life, al: me.alive ? 1 : 0, map: this.mapInfo(), mi: this.mapIdx, maps: MAPS.map(x => x.name),
-      weapons: WEAPONS, teams: TEAMS, spawn: { x: me.x, y: me.y, z: me.z, yaw: me.yaw }, ts: now,
+      weapons: WEAPONS, teams: TEAMS, spawn: { x: me.x, y: me.y, z: me.z, yaw: me.yaw, w: me.w }, ts: now,
       room: { id: this.id, name: this.name, mode: this.mode, modeName: this.M.name, max: this.M.max }, allowed: this.M.allowed,
     });
     this.feed(`${name} ${back ? 'reconnected' : 'joined'}${this.snd ? ' ' + TEAMS[me.team].name : ''}`, this.colorOf(me));
@@ -611,10 +653,10 @@ class Room {
       cf: { mode: this.mode, allowed: this.M.allowed },
       p: [...this.players.values()].map(p => ({
         id: p.id, n: p.name, c: this.colorOf(p), tm: p.team, b: 0, x: r2(p.x), y: r2(p.y), z: r2(p.z), yw: r2(p.yaw), pt: r2(p.pitch), w: p.w,
-        hp: p.hp, al: p.alive ? 1 : 0, iv: now < p.invulnUntil ? 1 : 0, k: p.kills, d: p.deaths, pg: p.ping, kn: p.kn, gl: 0, cr: p.cr || 0,
+        hp: p.hp, al: p.alive ? 1 : 0, iv: now < p.invulnUntil ? 1 : 0, k: p.kills, d: p.deaths, pg: p.ping, kn: p.kn, gr: p.nf * 10 + p.ns, cr: p.cr || 0,
         rs: p.alive || sndPlay ? 0 : Math.max(0, p.respawnAt - now),
       })),
-      rk: this.projectiles.map(r => [r.id, r2(r.x), r2(r.y), r2(r.z), KIND[r.kind] || 0]),
+      rk: this.projectiles.map(r => [r.id, r2(r.x), r2(r.y), r2(r.z), KIND[r.kind]]),
       pk: this.packs.map(k => (now >= k.readyAt ? 1 : 0)),
       ev: this.events,
     };
@@ -716,7 +758,7 @@ function onConnect(conn) {
         if (r.n >= r.M.max) return conn.send({ t: 'full' });
         leaveRoom(now); // switching rooms
         room = r;
-        me = r.join(conn, cleanName(m.name) || 'Player' + nextId, now);
+        me = r.join(conn, cleanName(m.name) || 'Player' + nextId, now, m.lo);
         lobby.delete(conn);
         return;
       }
@@ -744,6 +786,7 @@ function onConnect(conn) {
       }
       if (Number.isInteger(m.w) && room.allowed.has(m.w)) me.w = m.w;
     } else if (m.t === 'fire') room.onFire(me, m, now);
+    else if (m.t === 'lo') room.setLoadout(me, m.w);
     else if (m.t === 'use') me.useOn = !!m.on;
   };
   conn.onclose = () => {

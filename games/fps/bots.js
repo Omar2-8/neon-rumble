@@ -11,7 +11,7 @@ const DIFF = {
 };
 const NAMES = ['Viper', 'Ghost', 'Rook', 'Havoc', 'Mako', 'Blitz', 'Onyx', 'Jinx', 'Sable', 'Wraith', 'Kestrel', 'Dozer', 'Nova', 'Talon'];
 // preferred fighting distance per weapon id
-const PREF = { knife: 1.3, pistol: 12, magnum: 18, smg: 8, ar: 14, burst: 16, lmg: 13, shotgun: 4, rail: 24, rocket: 12, gl: 10 };
+const PREF = { knife: 1.3, pistol: 12, magnum: 18, smg: 8, ar: 14, burst: 16, lmg: 13, shotgun: 4, rail: 24 };
 
 let A = null; // api from the game: { G, damage, spawnProjectile, hitscan, isEnemy, isEnabled, firstEnabled }
 const init = api => { A = api; };
@@ -54,8 +54,8 @@ function chooseWeapon(p, dist, now) {
   const m = b.mood, pick = arr => arr[Math.min(arr.length - 1, Math.floor(m * arr.length))];
   let id;
   if (dist < 6.5) id = m < .8 ? 'shotgun' : 'smg';
-  else if (dist < 13) id = pick(b.level === 'easy' ? ['smg', 'ar', 'pistol'] : ['smg', 'ar', 'lmg', 'gl', 'rocket']);
-  else if (dist < 24) id = pick(['ar', 'burst', 'lmg', 'ar', b.level === 'easy' ? 'ar' : 'rocket']);
+  else if (dist < 13) id = pick(b.level === 'easy' ? ['smg', 'ar', 'pistol'] : ['smg', 'ar', 'lmg', 'burst']);
+  else if (dist < 24) id = pick(['ar', 'burst', 'lmg', 'ar', b.level === 'easy' ? 'ar' : 'lmg']);
   else id = b.d.rail ? (m < .7 ? 'rail' : 'magnum') : 'burst';
   if (b.ammo[WI[id]] === 0 && b.reloadUntil === 0) id = dist < 13 ? 'smg' : 'ar';
   if (dist < 2.6 && A.isEnabled(p, WI.knife) && (m < .45 || b.level === 'insane')) id = 'knife'; // close enough to stab
@@ -179,7 +179,6 @@ function aim(p, dt, now) {
     const dist = Math.hypot(T.x - p.x, T.z - p.z);
     if (W.projectile) {
       const tt = dist / W.speed; ax += (T.vx || 0) * tt; az += (T.vz || 0) * tt; ay = T.y + (T.onGround === false ? .9 : .25);
-      if (W.projectile === 'grenade') ay += dist * dist * .028; // lob
     }
     const dx = ax - p.x, dy = ay - (p.y + 1.6), dz = az - p.z;
     b.trueYaw = yawTo(dx, dz); b.truePitch = Math.atan2(dy, Math.hypot(dx, dz));
