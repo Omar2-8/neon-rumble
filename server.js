@@ -10,7 +10,9 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const zlib = require('zlib');
 const { accept } = require('./ws');
+const sessions = require('./sessions');
 const arena = require('./games/arena');
 const fps = require('./games/fps');
 const race = require('./games/race');
@@ -20,13 +22,34 @@ const PUB = path.join(__dirname, 'public');
 const THREE_DIR = path.join(__dirname, 'node_modules', 'three', 'build');
 const PAGES = { '/': 'index.html', '/fps': 'fps.html', '/race': 'race.html', '/arena': 'arena.html' };
 
-function send(res, file, type) {
-  fs.readFile(file, (err, data) => {
-    if (err) { res.writeHead(404); return res.end('not found'); }
-    res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
-    res.end(data);
-  });
+// Static files are read and compressed once (brotli + gzip), then served from memory with an ETag, so a repeat visit is
+// a 304 and a first visit over a slow link downloads about a fifth of the bytes (three.js is over 1 MB raw).
+const cache = new Map(); // file -> { mtimeMs, etag, raw, br, gz }
+const BR = { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } };
+async function load(file) {
+  const st = await fs.promises.stat(file);
+  const hit = cache.get(file);
+  if (hit && hit.mtimeMs === st.mtimeMs) return hit;
+  const raw = await fs.promises.readFile(file);
+  const e = { mtimeMs: st.mtimeMs, etag: `"${raw.length.toString(36)}-${st.mtimeMs.toString(36)}"`, raw, br: null, gz: null };
+  cache.set(file, e);
+  return e;
 }
+async function send(req, res, file, type, cc) {
+  let e;
+  try { e = await load(file); } catch { res.writeHead(404); return res.end('not found'); }
+  const h = { 'Content-Type': type, 'Cache-Control': cc, ETag: e.etag, Vary: 'Accept-Encoding' };
+  if (req.headers['if-none-match'] === e.etag) { res.writeHead(304, h); return res.end(); }
+  const ae = String(req.headers['accept-encoding'] || '');
+  let body = e.raw;
+  if (/\bbr\b/.test(ae)) { body = e.br || (e.br = zlib.brotliCompressSync(e.raw, BR)); h['Content-Encoding'] = 'br'; }
+  else if (/\bgzip\b/.test(ae)) { body = e.gz || (e.gz = zlib.gzipSync(e.raw, { level: 6 })); h['Content-Encoding'] = 'gzip'; }
+  h['Content-Length'] = body.length;
+  res.writeHead(200, h);
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+const PAGE_CC = 'no-cache';                 // always revalidate (cheap 304), so a redeploy shows up at once
+const LIB_CC = 'public, max-age=86400';     // three.js is pinned by package-lock
 
 // One game's status must never break the other's (or the endpoint).
 function safeStatus(game) {
@@ -41,15 +64,16 @@ function safeStatus(game) {
 
 const server = http.createServer((req, res) => {
   const url = req.url.split('?')[0].replace(/(.)\/+$/, '$1'); // tolerate a trailing slash: /fps/ → /fps
-  if (PAGES[url]) return send(res, path.join(PUB, PAGES[url]), 'text/html; charset=utf-8');
+  if (PAGES[url]) return send(req, res, path.join(PUB, PAGES[url]), 'text/html; charset=utf-8', PAGE_CC);
+  if (url === '/session.js') return send(req, res, path.join(PUB, 'session.js'), 'text/javascript; charset=utf-8', PAGE_CC);
   if (url === '/status') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     return res.end(JSON.stringify({ fps: safeStatus(fps), race: safeStatus(race) }));
   }
   const ad = url.match(/^\/three\/addons\/([a-zA-Z0-9_\-]+\/[a-zA-Z0-9_\-]+\.js)$/); // three.js add-ons (post-processing)
-  if (ad) return send(res, path.join(__dirname, 'node_modules', 'three', 'examples', 'jsm', ad[1]), 'text/javascript; charset=utf-8');
+  if (ad) return send(req, res, path.join(__dirname, 'node_modules', 'three', 'examples', 'jsm', ad[1]), 'text/javascript; charset=utf-8', LIB_CC);
   const m = url.match(/^\/three\/([a-z0-9.\-]+\.js)$/);
-  if (m) return send(res, path.join(THREE_DIR, m[1]), 'text/javascript; charset=utf-8');
+  if (m) return send(req, res, path.join(THREE_DIR, m[1]), 'text/javascript; charset=utf-8', LIB_CC);
   res.writeHead(404); res.end('not found');
 });
 
@@ -57,6 +81,7 @@ server.on('upgrade', (req, socket) => {
   socket.on('error', () => {}); // a client vanishing mid-handshake must not crash the server
   const conn = accept(req, socket);
   if (!conn) return;
+  sessions.claim(sessions.clientId(req), conn); // a second tab of the same browser takes over the first one's session
   if (req.url.startsWith('/ws/arena')) arena.onConnect(conn);
   else if (req.url.startsWith('/ws/race')) race.onConnect(conn);
   else fps.onConnect(conn); // /ws/fps (and anything else)

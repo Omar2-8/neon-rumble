@@ -202,6 +202,7 @@
   #loading b { display: block; text-align: center; color: #fff; font-size: 28px; letter-spacing: 8px; margin-bottom: 10px; }
   @media (max-width: 860px) { .cols { grid-template-columns: 1fr; } .logo { font-size: 60px; } }
 </style>
+<script src="/session.js"></script>
 </head>
 <body>
 <div id="hud">
@@ -1756,7 +1757,8 @@ function readInput() {
 }
 
 // ===================== network =====================
-function wsUrl() { return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/race`; }
+function wsUrl() { return NR.wsUrl('/ws/race'); }
+let replaced = false;
 function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
 function connect() {
   setStatus('Connecting…', '');
@@ -1768,6 +1770,7 @@ function connect() {
     wsOpen = false; ws = null;
     if (inGame) exitToMenu('Connection lost — reconnecting…');
     joining = false; updateJoinButtons();
+    if (replaced) { setStatus('Open in another tab', 'bad'); NR.showReplaced(() => { replaced = false; connect(); }); return; } // another tab took the session
     setStatus('Disconnected — retrying…', 'bad');
     setTimeout(connect, retryMs); retryMs = Math.min(retryMs * 1.6, 10000);
   };
@@ -1778,6 +1781,7 @@ setInterval(() => send({ t: 'ping', c: performance.now(), rtt: Math.round(net.rt
 function onMsg(m) {
   switch (m.t) {
     case 's': onSnapshot(m); break;
+    case 'replaced': replaced = true; break;
     case 'pong': {
       const now = performance.now(), rtt = now - m.c;
       net.samples.push({ rtt, off: m.ts - (m.c + rtt / 2) }); if (net.samples.length > 10) net.samples.shift();

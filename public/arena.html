@@ -19,6 +19,7 @@
   kbd { background: #1a1f45; border: 1px solid #333b80; border-radius: 4px; padding: 1px 6px; font-family: inherit; color: #fff; }
   #err { color: #ff6b8b; margin-top: 14px; min-height: 20px; }
 </style>
+<script src="/session.js"></script>
 </head>
 <body>
 <canvas id="c"></canvas>
@@ -54,12 +55,14 @@ document.getElementById('f').onsubmit = e => {
   connect(nameEl.value.trim());
 };
 
+let replaced = false;
 function connect(name) {
-  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/arena`);
+  ws = new WebSocket(NR.wsUrl('/ws/arena'));
   ws.onopen = () => ws.send(JSON.stringify({ t: 'join', name }));
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
-    if (m.t === 'welcome') { myId = m.id; W = m.W; H = m.H; document.getElementById('join').style.display = 'none'; makeStars(); }
+    if (m.t === 'replaced') replaced = true;
+    else if (m.t === 'welcome') { myId = m.id; W = m.W; H = m.H; document.getElementById('join').style.display = 'none'; makeStars(); }
     else if (m.t === 'full') document.getElementById('err').textContent = 'Server is full.';
     else if (m.t === 's') {
       snaps.push({ time: performance.now(), d: m });
@@ -71,6 +74,7 @@ function connect(name) {
     document.getElementById('join').style.display = 'grid';
     document.getElementById('err').textContent = myId ? 'Disconnected from server.' : 'Could not connect.';
     myId = null; snaps.length = 0;
+    if (replaced) { document.getElementById('err').textContent = 'Open in another tab.'; NR.showReplaced(() => { replaced = false; connect(name); }); }
   };
 }
 
