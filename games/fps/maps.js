@@ -161,7 +161,7 @@ function outpost() {
     id: 'outpost', name: 'Snow Outpost', w: W, d: D,
     theme: {
       sky: ['#7e98bb', '#e4eaf1', '#cfd6de'], fog: ['#d6dde6', 18, 80], sun: ['#fff1de', 2.0, [-10, 45, 34]],
-      hemi: ['#e1e9ff', '#8d939c', 1.7], amb: .5, ground: 'snow', exposure: .95, lamps: [], paint: false,
+      hemi: ['#e1e9ff', '#8d939c', 1.3], amb: .45, ground: 'snow', exposure: .9, bloom: 2.2, lamps: [], paint: false,
     },
     boxes: [...sym(q, 'rot4', W, D),
       { x: 22, z: 22, w: 4, d: 4, h: .3, y: 3.0, t: 'wood' },
