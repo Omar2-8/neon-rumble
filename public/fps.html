@@ -658,6 +658,7 @@ const WID = id => WEAPONS.findIndex(w => w.id === id);
 // and the first-person model and all remote players share the same buffers. Barrel points to -z, grip is near z 0..0.15, y is up.
 const gunMat = { metal: new THREE.MeshStandardMaterial({ vertexColors: true, metalness: .75, roughness: .4 }), poly: new THREE.MeshStandardMaterial({ vertexColors: true, metalness: .08, roughness: .78 }),
   glow: new THREE.MeshBasicMaterial({ vertexColors: true }) };
+gunMat.mag = gunMat.poly;
 const gunCache = {}, _gm = new THREE.Matrix4(), _gq = new THREE.Quaternion(), _ge = new THREE.Euler(), _gv = new THREE.Vector3(), _go = new THREE.Vector3(1, 1, 1), _gk = new THREE.Color();
 const GC = { blk: '#1d1f23', gun: '#30343a', steel: '#6d737b', bright: '#a9afb7', tan: '#a08a62', olive: '#4c5a3a', wood: '#7a4a26', woodD: '#4a2c15', dark: '#0d0e10' };
 function mergeGeo(list) {
@@ -674,7 +675,7 @@ function mergeGeo(list) {
   return m;
 }
 function bakeGun(id) {
-  const out = { metal: [], poly: [], glow: [] }; let muzzle = [0, 0, -.5];
+  const out = { metal: [], poly: [], glow: [], mag: [] }; let muzzle = [0, 0, -.5], magDir = null; // mag: detachable magazine, its own mesh so the reload can slide it out
   const put = (c, geo, col, x, y, z, rx, ry, rz) => {
     geo.applyMatrix4(_gm.compose(_gv.set(x, y, z), _gq.setFromEuler(_ge.set(rx || 0, ry || 0, rz || 0)), _go));
     _gk.set(col); const n = geo.attributes.position.count, a = new Float32Array(n * 3);
@@ -695,7 +696,7 @@ function bakeGun(id) {
     C('metal', steel, .011, .02, 0, .026, -.19, 8);
     B('poly', blk, .044, .03, .19, 0, -.012, -.04); B('poly', blk, .04, .018, .06, 0, -.016, -.13);
     B('poly', blk, .03, .03, .008, 0, -.042, -.095); B('poly', blk, .03, .008, .07, 0, -.057, -.062); B('metal', steel, .008, .022, .008, 0, -.036, -.03, .35);
-    B('poly', blk, .042, .125, .06, 0, -.09, .045, -.25); B('poly', gun, .046, .01, .066, 0, -.153, .058, -.25);
+    B('poly', blk, .042, .125, .06, 0, -.09, .045, -.25); B('mag', gun, .046, .01, .066, 0, -.153, .058, -.25); B('mag', '#26282c', .03, .11, .044, 0, -.1095, .05, -.25); magDir = [0, -.97, .25];
     B('metal', dark, .007, .012, .012, 0, .0665, -.17); B('metal', dark, .008, .012, .012, -.011, .0665, .055); B('metal', dark, .008, .012, .012, .011, .0665, .055);
     muzzle = [0, .026, -.205];
   } else if (id === 'magnum') { // big-frame revolver: ribbed barrel, fluted cylinder, hammer, wooden grip
@@ -713,7 +714,7 @@ function bakeGun(id) {
     C('metal', gun, .034, .3, 0, .015, -.04, 10); B('metal', blk, .05, .045, .26, 0, -.02, -.02);
     B('poly', blk, .062, .062, .17, 0, .005, -.265); for (let k = 0; k < 4; k++) B('poly', dark, .064, .03, .008, 0, -.005, -.225 - k * .035);
     C('metal', steel, .011, .07, 0, .015, -.385); B('metal', dark, .006, .022, .006, 0, .052, -.34); B('metal', dark, .032, .016, .034, 0, .058, .095);
-    B('metal', blk, .03, .11, .05, 0, -.11, -.06, .06); B('metal', blk, .03, .1, .05, 0, -.21, -.085, .2); B('metal', blk, .04, .025, .07, 0, -.05, -.055);
+    B('mag', blk, .03, .11, .05, 0, -.11, -.06, .06); B('mag', blk, .03, .1, .05, 0, -.21, -.085, .2); magDir = [0, -1, -.1]; B('metal', blk, .04, .025, .07, 0, -.05, -.055);
     B('poly', blk, .036, .11, .05, 0, -.095, .08, -.3); B('poly', blk, .01, .008, .075, 0, -.065, .035); B('poly', blk, .01, .025, .008, 0, -.053, -.002); B('metal', steel, .006, .022, .006, 0, -.05, .04, .3);
     C('metal', gun, .005, .2, -.02, 0, .21, 6); C('metal', gun, .005, .2, .02, 0, .21, 6); B('poly', blk, .04, .085, .014, 0, -.005, .315);
     muzzle = [0, .015, -.425];
@@ -724,7 +725,7 @@ function bakeGun(id) {
     B('metal', blk, .018, .05, .02, 0, .03, -.515); B('metal', dark, .005, .02, .005, 0, .065, -.515); C('metal', steel, .0105, .14, 0, .008, -.565, 8); C('metal', blk, .016, .055, 0, .008, -.64, 8);
     B('metal', blk, .036, .012, .075, 0, .058, -.03); C('metal', blk, .022, .08, 0, .082, -.03, 10); C('glow', '#ff3020', .004, .002, 0, .082, .0115, 6);
     B('metal', blk, .026, .016, .03, 0, .046, .155); B('metal', blk, .004, .022, .055, .0305, .018, .02);
-    B('poly', blk, .034, .09, .048, 0, -.12, -.045, .05); B('poly', blk, .034, .09, .05, 0, -.205, -.065, .2);
+    B('mag', blk, .034, .09, .048, 0, -.12, -.045, .05); B('mag', blk, .034, .09, .05, 0, -.205, -.065, .2); magDir = [0, -1, -.1];
     B('poly', blk, .038, .12, .052, 0, -.115, .105, -.3); B('metal', blk, .012, .008, .075, 0, -.095, .05); B('metal', blk, .012, .03, .008, 0, -.08, .012);
     C('metal', blk, .018, .16, 0, 0, .22, 8); B('poly', tan, .042, .08, .13, 0, -.01, .285); B('poly', blk, .046, .09, .014, 0, -.012, .355);
     muzzle = [0, .008, -.675];
@@ -735,12 +736,12 @@ function bakeGun(id) {
     C('metal', steel, .013, .09, 0, 0, -.545);
     for (const [px, py] of [[0, .016], [.014, -.008], [-.014, -.008]]) C('metal', blk, .006, .06, px, py, -.62, 6);
     B('metal', blk, .04, .016, .09, 0, .068, -.06); B('metal', blk, .038, .04, .08, 0, .096, -.06); B('glow', '#3ae0c8', .005, .005, .002, 0, .096, -.019);
-    B('metal', blk, .04, .12, .06, 0, -.15, 0, .08); B('poly', blk, .044, .14, .06, 0, -.13, .15, -.3); B('poly', blk, .012, .008, .09, 0, -.1, .09); B('poly', blk, .012, .03, .008, 0, -.085, .045);
+    B('mag', blk, .04, .12, .06, 0, -.15, 0, .08); magDir = [0, -1, .05]; B('poly', blk, .044, .14, .06, 0, -.13, .15, -.3); B('poly', blk, .012, .008, .09, 0, -.1, .09); B('poly', blk, .012, .03, .008, 0, -.085, .045);
     B('poly', blk, .05, .06, .13, 0, 0, .255); B('poly', blk, .052, .09, .014, 0, -.01, .325);
     muzzle = [0, 0, -.655];
   } else if (id === 'lmg') { // M249 style: belt box, feed cover, heat shield, folded bipod
     B('metal', gun, .09, .11, .46, 0, 0, 0); B('metal', gun, .088, .025, .24, 0, .065, -.02); B('metal', blk, .016, .022, .2, 0, .095, -.05);
-    B('poly', olive, .09, .12, .16, -.03, -.115, -.02); B('poly', '#33402a', .092, .01, .16, -.03, -.11, -.02); B('metal', tan, .018, .06, .05, -.04, -.045, -.02);
+    B('mag', olive, .09, .12, .16, -.03, -.115, -.02); B('mag', '#33402a', .092, .01, .16, -.03, -.11, -.02); B('mag', tan, .018, .06, .05, -.04, -.045, -.02); magDir = [-.4, -1, 0];
     B('poly', blk, .042, .12, .055, 0, -.12, .15, -.3); B('poly', blk, .012, .008, .08, 0, -.095, .1); B('poly', blk, .012, .03, .008, 0, -.08, .06);
     C('metal', gun, .04, .25, 0, .012, -.35, 10); for (let k = 0; k < 4; k++) C('metal', blk, .042, .01, 0, .012, -.28 - k * .06, 10);
     C('metal', steel, .018, .2, 0, .012, -.575, 8); C('metal', blk, .026, .06, 0, .012, -.7, 8); B('metal', blk, .01, .04, .014, 0, .045, -.62); C('metal', steel, .01, .3, 0, .052, -.33, 6);
@@ -770,7 +771,7 @@ function bakeGun(id) {
     C('metal', blk, .03, .2, 0, .1, -.12, 12); C('metal', blk, .04, .05, 0, .1, -.24, 12); C('metal', blk, .036, .04, 0, .1, .0, 12); C('glow', '#4aa8c8', .034, .002, 0, .1, -.266, 12);
     B('metal', blk, .02, .04, .02, 0, .065, -.2); B('metal', blk, .02, .04, .02, 0, .065, -.03);
     B('poly', rl, .06, .11, .25, 0, -.01, .3); B('poly', blk, .05, .03, .12, 0, .065, .28); B('poly', blk, .044, .12, .055, 0, -.11, .1, -.3);
-    B('metal', rl, .04, .09, .05, 0, -.095, -.07); B('metal', steel, .01, .01, .16, .025, -.04, -.52); B('metal', steel, .01, .01, .16, -.025, -.04, -.52);
+    B('mag', rl, .04, .09, .05, 0, -.095, -.07); magDir = [0, -1, 0]; B('metal', steel, .01, .01, .16, .025, -.04, -.52); B('metal', steel, .01, .01, .16, -.025, -.04, -.52);
     muzzle = [0, .005, -.84];
   } else if (id === 'rocket') { // RPG-7 style: wooden heat shield, venturi flare, bulb warhead
     C('metal', gun, .032, .56, 0, 0, -.03, 12); C('poly', wood, .038, .22, 0, 0, -.12, 12); C('metal', blk, .032, .13, 0, 0, .285, 12, .06);
@@ -786,10 +787,12 @@ function bakeGun(id) {
     C('metal', gun, .008, .2, -.02, 0, .26, 6); C('metal', gun, .008, .2, .02, 0, .26, 6); B('poly', blk, .05, .1, .02, 0, 0, .375);
     muzzle = [0, .03, -.55];
   }
-  const parts = []; for (const k in out) if (out[k].length) parts.push([mergeGeo(out[k]), gunMat[k]]);
-  return { parts, muzzle };
+  const parts = []; for (const k in out) if (out[k].length) parts.push([mergeGeo(out[k]), gunMat[k], k === 'mag']);
+  // remote players never reload on screen: their magazine is merged into the polymer mesh (one draw call fewer per gun)
+  const flat = []; for (const k of ['metal', 'poly', 'glow']) { const l = k === 'poly' ? out.poly.concat(out.mag) : out[k]; if (l.length) flat.push([mergeGeo(l), gunMat[k], false]); }
+  return { parts, flat, muzzle, magDir };
 }
-function buildGun(i) {
+function buildGun(i, flat) { // flat: no separate magazine mesh (remote players)
   const g = new THREE.Group(), id = WEAPONS[i].id;
   if (id === 'fireball') { // host-only fireball glove: glowing core and halo sprite, kept as separate meshes
     const glove = std('#2b2420', { m: .5, r: .6 }), core = std('#ff7a1a', { e: '#ff5a00', ei: 4 });
@@ -801,7 +804,7 @@ function buildGun(i) {
     return g;
   }
   const e = gunCache[id] || (gunCache[id] = bakeGun(id));
-  for (const [geo, mat] of e.parts) g.add(new THREE.Mesh(geo, mat));
+  for (const [geo, mat, isMag] of flat ? e.flat : e.parts) { const m = new THREE.Mesh(geo, mat); g.add(m); if (isMag) { g.userData.mag = m; g.userData.magDir = e.magDir; } }
   g.userData.muzzle = new THREE.Vector3(...e.muzzle);
   return g;
 }
@@ -1009,10 +1012,11 @@ function impact(p) {
 }
 // spent casings fly out of the gun (first person only)
 const casings = [], brass = std('#c8a046', { m: .9, r: .3 }), shellRed = std('#a3302a', { m: .2, r: .6 });
-const caseGeo = new THREE.CylinderGeometry(.006, .006, .03, 6), shellGeo = new THREE.CylinderGeometry(.011, .011, .05, 8);
+const CASE = { pistol: 'p', smg: 'p', ar: 'r', burst: 'r', lmg: 'r', shotgun: 's' }; // 9 mm, 5.56 rifle, 12 gauge shell; the Python keeps its brass in the cylinder
+const caseGeo = { p: new THREE.CylinderGeometry(.0065, .0065, .026, 6), r: new THREE.CylinderGeometry(.005, .0058, .046, 6), s: new THREE.CylinderGeometry(.011, .011, .05, 8) };
 function ejectCasing(W) {
-  if (!vmGun || W.melee || W.projectile || W.id === 'rail' || (W.zoom && aiming)) return;
-  const big = W.id === 'shotgun', m = new THREE.Mesh(big ? shellGeo : caseGeo, big ? shellRed : brass);
+  const kind = CASE[W.id]; if (!vmGun || !kind) return;
+  const big = kind === 's', m = new THREE.Mesh(caseGeo[kind], big ? shellRed : brass);
   m.position.copy(vmGun.position).add(new THREE.Vector3(.03, .05, .02)); vmScene.add(m);
   casings.push({ m, v: new THREE.Vector3(.9 + Math.random() * .6, 1 + Math.random() * .6, .25 + Math.random() * .3), s: new THREE.Vector3(Math.random() * 25, Math.random() * 25, Math.random() * 25), life: .5 });
   tone(big ? 1500 : 2800 + Math.random() * 900, .04, 'triangle', .012, null, .38 + Math.random() * .1);
@@ -1024,8 +1028,13 @@ function updateCasings(dt) {
     c.v.y -= 7 * dt; c.m.position.addScaledVector(c.v, dt); c.m.rotation.x += c.s.x * dt; c.m.rotation.y += c.s.y * dt; c.m.rotation.z += c.s.z * dt;
   }
 }
-function flashSprite(pos, size, parent = scene) {
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: texFlash, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, rotation: Math.random() * 6 }));
+// muzzle flash per weapon: [size, tint, light intensity]. Sprite materials are shared (4 rotations per tint), so a shot allocates no material.
+const FLASH = { pistol: [.26, '#ffe2a0', 4], magnum: [.55, '#ffb868', 7], smg: [.28, '#ffe2a0', 4], ar: [.34, '#ffe0a0', 5], burst: [.36, '#ffe8b0', 5], lmg: [.5, '#ffc878', 6], shotgun: [.7, '#ffc070', 8],
+  rail: [.4, '#7fe8ff', 6], rocket: [.6, '#ffa050', 7], gl: [.42, '#ffb868', 6], fireball: [.6, '#ff8a2a', 8] };
+const flashMats = {};
+function flashSprite(pos, size, parent = scene, tint = '#ffffff') {
+  const a = flashMats[tint] || (flashMats[tint] = [0, 1, 2, 3].map(i => new THREE.SpriteMaterial({ map: texFlash, color: tint, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, rotation: i * 1.57 + .3 })));
+  const s = new THREE.Sprite(a[(Math.random() * 4) | 0]); s.userData.keep = true;
   s.position.copy(pos); s.scale.setScalar(size);
   addFx(s, .05, null, parent);
 }
@@ -1225,7 +1234,7 @@ function makeRemote(p) {
 }
 function setRemoteGun(r, w) {
   if (r.w === w || !WEAPONS[w]) return; r.w = w; r.gunSlot.clear();
-  const gun = buildGun(w); gun.traverse(o => { if (o.isMesh) o.castShadow = true; }); r.gunSlot.add(gun);
+  const gun = buildGun(w, true); gun.traverse(o => { if (o.isMesh) o.castShadow = true; }); r.gunSlot.add(gun);
 }
 function clearRemotes() { for (const r of remotes.values()) scene.remove(r.g); remotes.clear(); for (const m of projMeshes.values()) scene.remove(m); projMeshes.clear(); }
 function remoteMuzzle(r) { return new THREE.Vector3(.14, 1.35 - r.cr * .45, -.9).applyAxisAngle(new THREE.Vector3(0, 1, 0), r.yaw).add(r.pos); }
@@ -1402,8 +1411,9 @@ function tryFire(now) {
   const o = camera.getWorldPosition(new THREE.Vector3()), dir = camera.getWorldDirection(new THREE.Vector3());
   const muzzleW = vmMuzzle ? vmMuzzle.getWorldPosition(new THREE.Vector3()).applyMatrix4(vmCam.matrixWorldInverse).applyMatrix4(camera.matrixWorld) : o.clone();
   gunSound(wpn.cur, 1);
-  if (vmMuzzle && !(W.zoom && aiming)) flashSprite(vmMuzzle.getWorldPosition(new THREE.Vector3()), ['shotgun', 'rocket', 'magnum', 'lmg'].includes(W.id) ? .5 : .32, vmScene);
-  flashLight.position.copy(o).addScaledVector(dir, 1); flashLight.intensity = 6;
+  const F = FLASH[W.id] || FLASH.ar;
+  if (vmMuzzle && !(W.zoom && aiming)) flashSprite(vmMuzzle.getWorldPosition(new THREE.Vector3()), F[0], vmScene, F[1]);
+  flashLight.position.copy(o).addScaledVector(dir, 1); flashLight.intensity = F[2];
   me.pitch = Math.min(1.55, me.pitch + W.kick * (aiming ? .6 : 1)); me.yaw += (Math.random() - .5) * W.kick * .4;
   wpn.kick = 1;
   if (W.projectile) {
@@ -1521,6 +1531,12 @@ function updateViewModel(dt, now) {
   const rk = 1 - Math.exp(-24 * dt);
   vmGun.rotation.set(lerp(vmGun.rotation.x, rx, rk), lerp(vmGun.rotation.y, ry, rk), lerp(vmGun.rotation.z, rz, rk));
   vmGun.visible = me.alive && !(W.zoom && aiming && fov < 40);
+  const mg = vmGun.userData.mag;
+  if (mg) { // magazine drop: out (0-.2), away (.2-.45), back in (.45-.7), seated. Guns without a detachable mag only tilt.
+    const rp = now < wpn.reloadUntil ? 1 - (wpn.reloadUntil - now) / (W.reload * 1000) : -1, d = vmGun.userData.magDir;
+    const o = rp < 0 || rp >= .7 ? 0 : rp < .2 ? (rp / .2) ** 2 : rp < .45 ? 1 : 1 - (1 - (1 - (rp - .45) / .25) ** 2);
+    mg.visible = o < 1; mg.position.set(d[0] * .22 * o, d[1] * .22 * o, d[2] * .22 * o);
+  }
 }
 
 // ===================== input =====================
@@ -1716,7 +1732,7 @@ function exitToStart(msg) {
   myId = null; ROOM = null; ALLOWED = null; rejoin = null; latest = null; myTeam = -1; onStart = true;
   me.alive = false; me.mantle = null; deathCam = null; trigger = aiming = false; for (const k in keys) keys[k] = false;
   snaps.length = 0; names.clear(); shotAt.clear(); clearRemotes(); clearPhysicsProps(); sdReset(); spec.id = null;
-  for (const f of fx) { f.parent.remove(f.obj); if (!f.obj.isSprite) f.obj.geometry.dispose(); f.obj.material.dispose(); } fx.length = 0;
+  for (const f of fx) { f.parent.remove(f.obj); if (!f.obj.isSprite) f.obj.geometry.dispose(); if (!f.obj.userData.keep) f.obj.material.dispose(); } fx.length = 0;
   for (const id of ['hud', 'lost', 'death', 'results', 'board', 'pause']) $(id).style.display = 'none';
   $('start').style.display = ''; $('err').textContent = msg || '';
   if (document.pointerLockElement) document.exitPointerLock();
@@ -1790,7 +1806,7 @@ function handleEvent(ev) {
     const mz = remoteMuzzle(r);
     gunSound(ev.w, distVol(mz));
     if (WEAPONS[ev.w].melee) return;
-    flashSprite(mz, .6);
+    const F = FLASH[WEAPONS[ev.w].id] || FLASH.ar; flashSprite(mz, F[0] * 1.2, scene, F[1]);
     for (const e of ev.e) {
       const end = new THREE.Vector3(...e);
       if (WEAPONS[ev.w].id === 'rail') beam(mz, end); else tracer(mz, end);
@@ -2459,7 +2475,7 @@ function frame() {
   sparks.update(dt); smoke.update(dt); updateCasings(dt); if (MAP) { updateDebris(dt); updateCorpses(dt); }
   for (let i = fx.length - 1; i >= 0; i--) {
     const f = fx[i]; f.life -= dt;
-    if (f.life <= 0) { f.parent.remove(f.obj); if (!f.obj.isSprite) f.obj.geometry.dispose(); f.obj.material.dispose(); fx.splice(i, 1); continue; }
+    if (f.life <= 0) { f.parent.remove(f.obj); if (!f.obj.isSprite) f.obj.geometry.dispose(); if (!f.obj.userData.keep) f.obj.material.dispose(); fx.splice(i, 1); continue; }
     if (f.update) f.update(f.obj, f.life / f.max);
   }
   if (composer && gfx === 'high') composer.render(dt);
