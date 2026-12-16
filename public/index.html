@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neon Rumble · Game Hub</title>
+<meta name="description" content="Pick a game: Container Yard (multiplayer shooter) or Apex Rush (multiplayer racing). Play in your browser with friends.">
+<meta name="theme-color" content="#0a0d14">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M6 2h24v22l-6 6H2V6z' fill='%230a0d14'/%3E%3Cpath d='M9 23V9h4l6 8V9h4v14h-4l-6-8v8z' fill='%23ffc531'/%3E%3C/svg%3E">
+<style>
+  :root { --acc: #ffc531; --acc2: #ff8a3a; --cyan: #33e1ff; --cyan2: #ff3b5c; --ok: #5ee27e; --warn: #f2c230; --red: #ff4d42;
+    --plate: linear-gradient(135deg, rgba(20,24,33,.82), rgba(8,10,14,.66)); --line: rgba(255,255,255,.10);
+    --txt: #eef1f5; --dim: rgba(238,241,245,.58); --dim2: rgba(238,241,245,.38); --cut: 14px;
+    --font: 'Bahnschrift', 'DIN Alternate', 'DIN Next', 'Segoe UI', system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: #07090d; color: var(--txt); font-family: var(--font); font-stretch: 92%; }
+  body { overflow-x: hidden; }
+  a { color: inherit; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* ---------- animated background ---------- */
+  #bg { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none;
+    background: radial-gradient(ellipse at 50% -20%, rgba(255,150,50,.20), transparent 58%), linear-gradient(170deg, #0a0d14, #110f0f 55%, #07090d); }
+  #bg .blob { position: absolute; width: 60vmax; height: 60vmax; border-radius: 50%; filter: blur(80px); opacity: .22; }
+  #bg .b1 { left: -22vmax; top: 8vh; background: radial-gradient(circle, #ff9a2e, transparent 65%); animation: drift1 26s ease-in-out infinite alternate; }
+  #bg .b2 { right: -24vmax; top: 22vh; background: radial-gradient(circle, #1fb6ff, transparent 65%); animation: drift2 31s ease-in-out infinite alternate; }
+  @keyframes drift1 { to { transform: translate(14vmax, 10vmax) scale(1.15); } }
+  @keyframes drift2 { to { transform: translate(-12vmax, -8vmax) scale(.9); } }
+  #bg .floor { position: absolute; left: -50%; right: -50%; bottom: -10vh; height: 70vh; transform-origin: 50% 100%; transform: perspective(520px) rotateX(64deg);
+    background-image: linear-gradient(rgba(255,255,255,.075) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.075) 1px, transparent 1px);
+    background-size: 64px 64px; animation: floor 6s linear infinite;
+    mask-image: linear-gradient(to top, #000 10%, transparent 85%); -webkit-mask-image: linear-gradient(to top, #000 10%, transparent 85%); }
+  @keyframes floor { to { background-position: 0 64px, 0 0; } }
+  #bg .scan { position: absolute; inset: 0; background: repeating-linear-gradient(0deg, rgba(255,255,255,.018) 0 1px, transparent 1px 3px); }
+  #bg .vig { position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,.65)); }
+  body::after { content: ''; position: fixed; left: 0; right: 0; bottom: 0; height: 6px; z-index: 3; pointer-events: none;
+    background: repeating-linear-gradient(-45deg, var(--acc) 0 14px, #121212 14px 28px); opacity: .75; }
+
+  /* ---------- layout ---------- */
+  main { position: relative; z-index: 1; width: min(1120px, 94vw); margin: 0 auto; padding: 46px 0 70px; }
+  header { text-align: center; }
+  .eyebrow { display: inline-flex; align-items: center; gap: 10px; font-size: 11.5px; font-weight: 700; letter-spacing: 4px; text-transform: uppercase; color: var(--dim);
+    padding: 6px 16px; border: 1px solid var(--line); background: rgba(255,255,255,.04); clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%); }
+  .logo { margin: 18px 0 0; font-size: clamp(54px, 10vw, 112px); font-weight: 700; font-stretch: 75%; letter-spacing: .16em; margin-right: -.16em; line-height: .92;
+    background: linear-gradient(180deg, #fff6c8 0%, #ffc531 46%, #ff7a2a 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
+    filter: drop-shadow(0 6px 30px rgba(255,120,40,.35)); }
+  .logo .r { background: linear-gradient(180deg, #e6fbff 0%, #33e1ff 50%, #1f7bff 100%); -webkit-background-clip: text; background-clip: text; filter: drop-shadow(0 6px 30px rgba(40,170,255,.35)); }
+  .sub { display: flex; align-items: center; justify-content: center; gap: 18px; margin-top: 10px; font-size: 15px; letter-spacing: 12px; margin-right: -12px; text-transform: uppercase; color: #fff; font-weight: 600; }
+  .sub::before, .sub::after { content: ''; width: 70px; height: 2px; background: linear-gradient(90deg, transparent, #ffc531); }
+  .sub::after { background: linear-gradient(90deg, #33e1ff, transparent); margin-left: -12px; }
+  .tagline { color: var(--dim); margin-top: 14px; letter-spacing: 2.4px; font-size: 12.5px; text-transform: uppercase; }
+
+  #online { margin: 18px auto 0; width: fit-content; font-size: 13px; letter-spacing: .6px; padding: 7px 16px; background: rgba(0,0,0,.42); border-left: 2px solid rgba(255,255,255,.2); transition: border-color .3s; }
+  #online .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #666; margin-right: 9px; vertical-align: 1px; }
+  #online.on { border-left-color: var(--ok); }
+  #online.on .dot { background: var(--ok); box-shadow: 0 0 8px var(--ok); animation: pulse 1.6s ease-in-out infinite; }
+  #online.off { border-left-color: var(--red); } #online.off .dot { background: var(--red); }
+  #online b { color: var(--acc); font-weight: 700; }
+  @keyframes pulse { 50% { opacity: .35; } }
+
+  /* name plate */
+  .glass { position: relative; background: var(--plate); border: 1px solid var(--line); backdrop-filter: blur(10px) saturate(1.15); -webkit-backdrop-filter: blur(10px) saturate(1.15);
+    clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut)); }
+  #namebox { --cut: 10px; width: min(460px, 100%); margin: 26px auto 0; padding: 14px 18px 14px 20px; display: flex; align-items: center; gap: 16px; }
+  #namebox::before { content: ''; position: absolute; left: 0; top: var(--cut); bottom: 0; width: 2px; background: linear-gradient(var(--acc), rgba(255,197,49,0)); }
+  #namebox label { font-size: 10.5px; letter-spacing: 3px; color: var(--dim); font-weight: 700; text-transform: uppercase; white-space: nowrap; }
+  #name { flex: 1; min-width: 0; font: inherit; font-size: 21px; letter-spacing: 1px; padding: 9px 14px; border: 1px solid #353b47; background: rgba(0,0,0,.5); color: #fff; outline: none; text-align: center; transition: border-color .15s, box-shadow .15s; }
+  #name:focus { border-color: var(--acc); box-shadow: 0 0 0 3px rgba(255,197,49,.15); }
+  #name::placeholder { color: rgba(255,255,255,.3); }
+  #namebox .ok { width: 20px; text-align: center; color: var(--ok); font-weight: 800; opacity: 0; transition: opacity .25s; }
+  #namebox .ok.show { opacity: 1; }
+
+  /* ---------- game cards ---------- */
+  .games { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; margin-top: 34px; }
+  .game { --a: var(--acc); --a2: var(--acc2); --aglow: rgba(255,170,40,.35); --cut: 18px; display: flex; flex-direction: column; text-decoration: none; color: inherit;
+    transition: transform .25s cubic-bezier(.2,.8,.2,1), filter .25s; filter: drop-shadow(0 14px 30px rgba(0,0,0,.45)); }
+  .game.race { --a: var(--cyan); --a2: var(--cyan2); --aglow: rgba(40,200,255,.35); }
+  .game:hover, .game:focus-within { transform: translateY(-6px); filter: drop-shadow(0 18px 38px var(--aglow)); }
+  .game .frame { position: relative; flex: 1; display: flex; flex-direction: column; background: var(--plate); border: 1px solid var(--line);
+    clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut)); }
+  .game .frame::after { content: ''; position: absolute; inset: 0; pointer-events: none; border: 1px solid var(--a); opacity: 0; transition: opacity .25s;
+    clip-path: inherit; }
+  .game:hover .frame::after { opacity: .55; }
+  .game .edge { position: absolute; left: 0; top: var(--cut); bottom: 0; width: 3px; background: linear-gradient(var(--a), transparent); z-index: 2; }
+
+  .art { position: relative; height: 210px; overflow: hidden; border-bottom: 1px solid var(--line); }
+  .art .lbl { position: absolute; left: 18px; top: 16px; z-index: 3; font-size: 11px; font-weight: 800; letter-spacing: 2.5px; text-transform: uppercase; color: #111;
+    background: var(--a); padding: 4px 12px 4px 10px; clip-path: polygon(0 0, 100% 0, calc(100% - 8px) 100%, 0 100%); }
+  .art .count { position: absolute; right: 18px; top: 14px; z-index: 3; text-align: right; text-shadow: 0 2px 10px rgba(0,0,0,.8); }
+  .art .count b { display: block; font-size: 38px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; transition: color .3s; }
+  .art .count span { font-size: 10.5px; letter-spacing: 2.5px; color: var(--dim); font-weight: 700; text-transform: uppercase; }
+  .art .count.bump b { color: var(--a); }
+
+  /* shooter art */
+  .fpsart { background: linear-gradient(180deg, #2a1a10 0%, #6d3a17 46%, #c86a22 62%, #1a120c 63%, #0d0b0a 100%); }
+  .fpsart .sun { position: absolute; left: 62%; top: 70px; width: 120px; height: 120px; margin: -60px; border-radius: 50%; background: radial-gradient(circle, rgba(255,215,140,.95), rgba(255,150,40,.35) 40%, transparent 70%); }
+  .fpsart svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .fpsart .grid { position: absolute; left: -40%; right: -40%; bottom: -10px; height: 120px; transform-origin: 50% 100%; transform: perspective(240px) rotateX(62deg);
+    background-image: linear-gradient(rgba(255,197,49,.28) 1px, transparent 1px), linear-gradient(90deg, rgba(255,197,49,.22) 1px, transparent 1px); background-size: 34px 34px;
+    animation: gridmove 2.6s linear infinite; mask-image: linear-gradient(to top, #000, transparent 90%); -webkit-mask-image: linear-gradient(to top, #000, transparent 90%); }
+  @keyframes gridmove { to { background-position: 0 34px, 0 0; } }
+  .xhair { position: absolute; left: 50%; top: 52%; width: 74px; height: 74px; margin: -37px; z-index: 2; animation: aim 7s ease-in-out infinite; }
+  .xhair i { position: absolute; background: #fff; box-shadow: 0 0 6px rgba(255,255,255,.7); }
+  .xhair i:nth-child(1) { left: 36px; top: 4px; width: 2px; height: 20px; } .xhair i:nth-child(2) { left: 36px; bottom: 4px; width: 2px; height: 20px; }
+  .xhair i:nth-child(3) { top: 36px; left: 4px; height: 2px; width: 20px; } .xhair i:nth-child(4) { top: 36px; right: 4px; height: 2px; width: 20px; }
+  .xhair b { position: absolute; left: 35px; top: 35px; width: 4px; height: 4px; background: var(--acc); border-radius: 50%; box-shadow: 0 0 8px var(--acc); }
+  .xhair u { position: absolute; inset: 0; border: 2px solid rgba(255,197,49,.8); border-radius: 50%; animation: ring 1.8s ease-out infinite; }
+  @keyframes ring { 0% { transform: scale(.4); opacity: .9; } 100% { transform: scale(1.5); opacity: 0; } }
+  @keyframes aim { 0%,100% { transform: translate(0,0); } 25% { transform: translate(-90px, 6px); } 50% { transform: translate(40px, -14px); } 75% { transform: translate(110px, 10px); } }
+  .fpsart .sweep { position: absolute; top: 0; bottom: 0; width: 40%; left: -40%; background: linear-gradient(90deg, transparent, rgba(255,220,150,.10), transparent); animation: sweep 5s ease-in-out infinite; z-index: 1; }
+  @keyframes sweep { 0% { left: -40%; } 60%,100% { left: 110%; } }
+
+  /* racing art */
+  .raceart { background: linear-gradient(180deg, #061325 0%, #0d2a4a 45%, #2b6e9a 62%, #0a0f18 63%, #05070b 100%); perspective: 260px; }
+  .raceart .city { position: absolute; left: 0; right: 0; top: 76px; height: 54px; opacity: .85; }
+  .raceart .road { position: absolute; left: 50%; bottom: -6px; width: 300px; height: 380px; margin-left: -150px; transform-origin: 50% 100%; transform: rotateX(78deg);
+    background:
+      repeating-linear-gradient(180deg, #fff 0 18px, transparent 18px 46px) 50% 0 / 6px 100% no-repeat,
+      repeating-linear-gradient(180deg, #ff3b5c 0 14px, #f2f2f2 14px 28px) 0 0 / 12px 100% no-repeat,
+      repeating-linear-gradient(180deg, #ff3b5c 0 14px, #f2f2f2 14px 28px) 100% 0 / 12px 100% no-repeat,
+      linear-gradient(90deg, #1b1f27, #2a2f39 50%, #1b1f27);
+    animation: roadmove .5s linear infinite;
+    mask-image: linear-gradient(to top, #000 55%, transparent); -webkit-mask-image: linear-gradient(to top, #000 55%, transparent); }
+  @keyframes roadmove { to { background-position: 50% 46px, 0 28px, 100% 28px, 0 0; } }
+  .raceart .streak { position: absolute; height: 2px; border-radius: 2px; background: linear-gradient(90deg, transparent, rgba(160,235,255,.85)); animation: streak 1.1s linear infinite; }
+  @keyframes streak { from { transform: translateX(-120px); opacity: 0; } 20% { opacity: 1; } to { transform: translateX(560px); opacity: 0; } }
+  .car { position: absolute; left: 50%; bottom: 18px; width: 132px; height: 54px; margin-left: -66px; z-index: 2; animation: sway 3.2s ease-in-out infinite; }
+  @keyframes sway { 0%,100% { transform: translateX(-26px) rotate(-1.5deg); } 50% { transform: translateX(26px) rotate(1.5deg); } }
+  .car svg { width: 100%; height: 100%; overflow: visible; }
+  .car .tl { animation: tl 1.6s ease-in-out infinite; }
+  @keyframes tl { 50% { opacity: .55; } }
+
+  .body { padding: 20px 24px 22px 26px; display: flex; flex-direction: column; flex: 1; }
+  .kicker { font-size: 11px; font-weight: 700; letter-spacing: 3px; text-transform: uppercase; color: var(--a); }
+  .game h2 { margin: 4px 0 8px; font-size: 40px; font-weight: 700; font-stretch: 80%; letter-spacing: 5px; text-transform: uppercase; line-height: 1; }
+  .desc { margin: 0; color: var(--dim); font-size: 14.5px; line-height: 1.5; letter-spacing: .2px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 0; }
+  .tags span { font-size: 10.5px; font-weight: 700; letter-spacing: 1.6px; text-transform: uppercase; padding: 4px 11px; border: 1px solid var(--line); background: rgba(255,255,255,.04);
+    clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%); }
+
+  .roomhead { display: flex; justify-content: space-between; align-items: baseline; margin: 18px 0 6px; font-size: 10.5px; letter-spacing: 3px; color: var(--dim); font-weight: 700; text-transform: uppercase; }
+  .roomhead b { color: #fff; font-weight: 700; }
+  .rooms { display: flex; flex-direction: column; gap: 3px; min-height: 132px; margin-bottom: 18px; }
+  .room { display: grid; grid-template-columns: 1fr auto 58px; align-items: center; gap: 12px; padding: 7px 10px 7px 12px; background: rgba(255,255,255,.035); border-left: 2px solid rgba(255,255,255,.12); font-size: 13.5px;
+    animation: rowin .3s ease-out both; }
+  .room.hot { border-left-color: var(--a); background: linear-gradient(90deg, rgba(255,255,255,.07), rgba(255,255,255,.02)); }
+  @keyframes rowin { from { opacity: 0; transform: translateX(-6px); } }
+  .room .nm { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; letter-spacing: .3px; }
+  .room .nm small { display: block; font-size: 11px; color: var(--dim2); font-weight: 600; letter-spacing: 1px; text-transform: uppercase; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; }
+  .room .pl { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
+  .room .pl small { color: var(--dim2); font-weight: 600; }
+  .room .pl .bar { display: block; height: 3px; width: 64px; margin-top: 4px; background: rgba(255,255,255,.1); }
+  .room .pl .bar i { display: block; height: 100%; background: var(--a); }
+  .st { justify-self: end; font-size: 9.5px; font-weight: 800; letter-spacing: 1.4px; padding: 3px 7px; text-transform: uppercase; background: rgba(255,255,255,.08); color: var(--dim); white-space: nowrap; }
+  .st.live { background: rgba(94,226,126,.16); color: var(--ok); }
+  .st.soon { background: rgba(242,194,48,.18); color: var(--warn); }
+  .st.wait { background: rgba(255,255,255,.07); color: var(--dim); }
+  .empty { padding: 14px 12px; font-size: 13px; color: var(--dim); background: rgba(255,255,255,.025); border-left: 2px solid rgba(255,255,255,.08); line-height: 1.5; }
+  .more { font-size: 11.5px; color: var(--dim2); letter-spacing: 1px; padding: 4px 12px; }
+  .callout { margin: -8px 0 18px; font-size: 12.5px; letter-spacing: .4px; color: #fff; padding: 8px 12px; background: linear-gradient(90deg, rgba(255,255,255,.08), transparent); border-left: 2px solid var(--a); display: none; }
+  .callout.show { display: block; animation: rowin .3s ease-out both; }
+  .callout b { color: var(--a); }
+
+  .play { margin-top: auto; display: flex; align-items: center; justify-content: center; gap: 14px; font-size: 20px; font-weight: 700; letter-spacing: 6px; margin-right: 0; padding: 14px; text-decoration: none;
+    background: var(--a); background: linear-gradient(180deg, color-mix(in srgb, var(--a) 80%, #fff), var(--a)); color: #111; cursor: pointer; position: relative; overflow: hidden;
+    clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px); transition: filter .12s, transform .12s; }
+  .play::after { content: ''; position: absolute; top: 0; bottom: 0; width: 60px; left: -80px; background: linear-gradient(90deg, transparent, rgba(255,255,255,.55), transparent); transform: skewX(-20deg); }
+  .game:hover .play::after { animation: shine .9s ease-out; }
+  @keyframes shine { to { left: 110%; } }
+  .play:hover { filter: brightness(1.08); } .play:active { transform: scale(.985); }
+  .play:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+  .play svg { width: 16px; height: 16px; }
+
+  footer { margin-top: 38px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; font-size: 12.5px; color: var(--dim); letter-spacing: .6px; }
+  footer a.arena { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; color: #fff; font-weight: 600; letter-spacing: 1.6px; text-transform: uppercase; font-size: 12px;
+    padding: 8px 14px; border: 1px solid var(--line); background: rgba(255,255,255,.04); clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%); transition: background .15s, color .15s; }
+  footer a.arena:hover { background: rgba(255,255,255,.1); color: var(--acc); }
+  footer a.arena i { font-style: normal; color: #ff4fd8; }
+  footer .how { display: flex; gap: 18px; flex-wrap: wrap; }
+  footer .how span b { color: #fff; font-weight: 700; }
+
+  @media (max-width: 900px) {
+    .games { grid-template-columns: 1fr; }
+    main { padding-top: 30px; }
+    .sub { letter-spacing: 7px; margin-right: -7px; font-size: 13px; } .sub::before, .sub::after { width: 36px; }
+    .sub::after { margin-left: -7px; }
+    footer { justify-content: center; text-align: center; }
+  }
+  @media (max-width: 480px) {
+    #namebox { flex-wrap: wrap; } #namebox label { width: 100%; }
+    .game h2 { font-size: 32px; }
+    .room { grid-template-columns: 1fr auto; } .room .st { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<div id="bg" aria-hidden="true"><div class="blob b1"></div><div class="blob b2"></div><div class="floor"></div><div class="scan"></div><div class="vig"></div></div>
+
+<main>
+  <header>
+    <div class="eyebrow">Multiplayer · in your browser</div>
+    <div class="logo">NEON <span class="r">RUMBLE</span></div>
+    <div class="sub">Game hub</div>
+    <div class="tagline">Pick a game · join a room · the match starts when a second player arrives</div>
+    <div id="online" role="status" aria-live="polite"><span class="dot"></span>Connecting…</div>
+  </header>
+
+  <form id="namebox" class="glass" autocomplete="off" onsubmit="return false">
+    <label for="name">Your name</label>
+    <input id="name" maxlength="14" placeholder="Enter a name" spellcheck="false" aria-describedby="namehint">
+    <span class="ok" id="nameok" title="Saved">&#10003;</span>
+  </form>
+  <div id="namehint" style="position:absolute;left:-9999px">Your name is saved and used in every game.</div>
+
+  <section class="games">
+    <!-- ===== Shooter ===== -->
+    <article class="game fps" id="g-fps">
+      <div class="frame">
+        <div class="edge"></div>
+        <div class="art fpsart" aria-hidden="true">
+          <div class="sun"></div>
+          <svg viewBox="0 0 540 210" preserveAspectRatio="xMidYMax slice">
+            <g fill="#1a110b">
+              <rect x="0" y="96" width="120" height="36"/><rect x="18" y="66" width="96" height="30"/>
+              <rect x="300" y="92" width="70" height="40"/><rect x="374" y="74" width="120" height="58"/><rect x="420" y="46" width="74" height="28"/>
+              <rect x="498" y="100" width="60" height="32"/>
+              <path d="M150 132V70h6v-8h40v8h6v62z"/><rect x="214" y="112" width="70" height="20"/>
+            </g>
+            <g stroke="#2a1b10" stroke-width="2" opacity=".9">
+              <path d="M10 98v32M24 98v32M38 98v32M52 98v32M66 98v32M80 98v32M94 98v32M108 98v32"/>
+              <path d="M384 78v52M398 78v52M412 78v52M426 78v52M440 78v52M454 78v52M468 78v52M482 78v52"/>
+            </g>
+            <path d="M234 132l10-34h4l10 34" fill="#140d08"/><rect x="241" y="82" width="10" height="16" fill="#140d08"/>
+            <rect x="0" y="131" width="540" height="2" fill="#ffb347" opacity=".35"/>
+          </svg>
+          <div class="grid"></div>
+          <div class="sweep"></div>
+          <div class="xhair"><i></i><i></i><i></i><i></i><b></b><u></u></div>
+          <div class="lbl">Shooter</div>
+          <div class="count" id="fps-count"><b class="num">–</b><span>playing</span></div>
+        </div>
+        <div class="body">
+          <div class="kicker">First-person · rooms · 5 rotating maps</div>
+          <h2>Container Yard</h2>
+          <p class="desc">Fast tactical shooter. Jump into a room and fight across five maps, from the docks to the sun-baked streets of Sandstone. Headshots, knife throws, explosives and ragdolls.</p>
+          <div class="tags"><span>Free-for-all</span><span>Search &amp; Destroy</span><span>Knives only</span></div>
+          <div class="roomhead"><span>Rooms</span><span id="fps-sum"><b>–</b></span></div>
+          <div class="rooms" id="fps-rooms"><div class="empty">Loading rooms…</div></div>
+          <div class="callout" id="fps-call"></div>
+          <a class="play" href="/fps" data-game="fps">PLAY <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 1l11 7-11 7z"/></svg></a>
+        </div>
+      </div>
+    </article>
+
+    <!-- ===== Racing ===== -->
+    <article class="game race" id="g-race">
+      <div class="frame">
+        <div class="edge"></div>
+        <div class="art raceart" aria-hidden="true">
+          <svg class="city" viewBox="0 0 540 54" preserveAspectRatio="none">
+            <path fill="#0a1a2e" d="M0 54V30h20V18h16v12h14V8h22v46h10V24h18v-8h12v38h16V30h24v24h8V12h20v42h14V26h26v28h12V4h18v50h10V22h22v32h16V16h14v38h20V28h18v26h12V10h24v44h12V24h20v30h14V34h16v20z"/>
+            <g fill="#33e1ff" opacity=".55"><rect x="54" y="14" width="3" height="3"/><rect x="62" y="22" width="3" height="3"/><rect x="200" y="18" width="3" height="3"/><rect x="318" y="10" width="3" height="3"/><rect x="326" y="26" width="3" height="3"/><rect x="430" y="18" width="3" height="3"/><rect x="438" y="30" width="3" height="3"/></g>
+            <g fill="#ff3b5c" opacity=".6"><rect x="112" y="22" width="3" height="3"/><rect x="250" y="30" width="3" height="3"/><rect x="480" y="30" width="3" height="3"/></g>
+          </svg>
+          <div class="road"></div>
+          <div class="streak" style="top:58px;width:140px;animation-delay:-.2s"></div>
+          <div class="streak" style="top:96px;width:90px;animation-delay:-.7s;animation-duration:.9s"></div>
+          <div class="streak" style="top:150px;width:170px;animation-delay:-.45s;animation-duration:1.3s"></div>
+          <div class="streak" style="top:182px;width:110px;animation-delay:-1s;animation-duration:.8s"></div>
+          <div class="car">
+            <svg viewBox="0 0 132 54">
+              <ellipse cx="66" cy="50" rx="62" ry="5" fill="#000" opacity=".55"/>
+              <rect x="10" y="34" width="20" height="16" rx="3" fill="#0b0d12"/><rect x="102" y="34" width="20" height="16" rx="3" fill="#0b0d12"/>
+              <path d="M6 40 L8 28 Q12 22 22 20 L40 8 Q66 2 92 8 L110 20 Q120 22 124 28 L126 40 Q126 44 120 44 L12 44 Q6 44 6 40z" fill="#1aa9d6"/>
+              <path d="M42 11 Q66 5 90 11 L102 20 L30 20z" fill="#0c1a26"/>
+              <path d="M44 12 Q66 7 88 12 L96 18 L36 18z" fill="#3fd9ff" opacity=".18"/>
+              <rect x="12" y="26" width="108" height="4" fill="#0e6f90"/>
+              <rect class="tl" x="12" y="30" width="26" height="6" rx="1" fill="#ff2b4a"/><rect class="tl" x="94" y="30" width="26" height="6" rx="1" fill="#ff2b4a"/>
+              <rect x="50" y="34" width="32" height="7" rx="1" fill="#0b0d12"/><rect x="56" y="36" width="20" height="3" fill="#e9eef3" opacity=".6"/>
+              <rect x="40" y="2" width="52" height="3" rx="1" fill="#0b0d12"/>
+            </svg>
+          </div>
+          <div class="lbl">Racing</div>
+          <div class="count" id="race-count"><b class="num">–</b><span>racing</span></div>
+        </div>
+        <div class="body">
+          <div class="kicker">Driving · drifting · 5 rotating tracks</div>
+          <h2>Apex Rush</h2>
+          <p class="desc">Race your friends across five tracks, from the harbour to a snowy mountain pass. Real tyre grip, weight transfer and handbrake drifts. First across the line wins.</p>
+          <div class="tags"><span>Race to the finish</span><span>Up to 8 drivers</span><span>Drift physics</span></div>
+          <div class="roomhead"><span>Rooms</span><span id="race-sum"><b>–</b></span></div>
+          <div class="rooms" id="race-rooms"><div class="empty">Loading rooms…</div></div>
+          <div class="callout" id="race-call"></div>
+          <a class="play" href="/race" data-game="race">PLAY <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 1l11 7-11 7z"/></svg></a>
+        </div>
+      </div>
+    </article>
+  </section>
+
+  <footer>
+    <div class="how">
+      <span><b>2+</b> players start a match</span>
+      <span>Maps rotate after every match</span>
+      <span>Share this page's link to invite friends</span>
+    </div>
+    <a class="arena" href="/arena"><i>&#9670;</i> Classic 2D Arena &rarr;</a>
+  </footer>
+</main>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// ---------- name (shared with every game through localStorage['cy_name']) ----------
+const nameEl = $('name'), okEl = $('nameok');
+const loadName = () => { try { return localStorage.getItem('cy_name') || ''; } catch { return ''; } };
+const saveName = () => {
+  const v = nameEl.value.replace(/\s+/g, ' ').trim().slice(0, 14);
+  try { if (v) localStorage.setItem('cy_name', v); else localStorage.removeItem('cy_name'); } catch { }
+  return v;
+};
+nameEl.value = loadName().slice(0, 14);
+let okTimer = 0;
+nameEl.addEventListener('input', () => {
+  const v = saveName();
+  okEl.classList.toggle('show', !!v);
+  clearTimeout(okTimer); okTimer = setTimeout(() => okEl.classList.remove('show'), 1400);
+});
+nameEl.addEventListener('blur', () => { nameEl.value = saveName(); });
+nameEl.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); nameEl.blur(); } });
+document.querySelectorAll('.play').forEach(a => a.addEventListener('click', () => saveName()));
+
+// ---------- live status ----------
+const STATE = {
+  fps: { waiting: ['Waiting', 'wait'], starting: ['Starting', 'soon'], playing: ['Live', 'live'], intermission: ['Next map', 'wait'] },
+  race: { waiting: ['Waiting', 'wait'], grid: ['On grid', 'soon'], countdown: ['Starting', 'soon'], racing: ['Racing', 'live'], results: ['Results', 'wait'] },
+};
+const MAX_ROWS = 4;
+const last = { fps: null, race: null };
+
+function renderGame(key, s, online) {
+  const roomsEl = $(key + '-rooms'), sumEl = $(key + '-sum'), countEl = $(key + '-count'), callEl = $(key + '-call');
+  if (!online || !s) {
+    countEl.querySelector('b').textContent = '–';
+    sumEl.innerHTML = '<b>–</b>';
+    roomsEl.innerHTML = '<div class="empty">Can\'t reach the game server right now. Retrying…</div>';
+    callEl.className = 'callout';
+    last[key] = null;
+    return;
+  }
+  const rooms = Array.isArray(s.rooms) ? s.rooms.slice() : [];
+  const players = Number.isFinite(+s.players) ? +s.players : rooms.reduce((t, r) => t + (+r.n || 0), 0);
+
+  const b = countEl.querySelector('b');
+  if (last[key] !== null && last[key] !== players) { countEl.classList.add('bump'); setTimeout(() => countEl.classList.remove('bump'), 900); }
+  b.textContent = players;
+  last[key] = players;
+  sumEl.innerHTML = `<b>${rooms.length}</b> open · <b>${players}</b> ${players === 1 ? 'player' : 'players'}`;
+
+  // fullest rooms first, then by id so the list doesn't jump around
+  rooms.sort((a, b) => (b.n || 0) - (a.n || 0) || String(a.id).localeCompare(String(b.id), undefined, { numeric: true }));
+  if (!rooms.length) {
+    roomsEl.innerHTML = '<div class="empty">No rooms yet. Press PLAY to open one.</div>';
+  } else {
+    const rows = rooms.slice(0, MAX_ROWS).map(r => {
+      const n = +r.n || 0, max = +r.max || 0;
+      const [lbl, cls] = STATE[key][r.st] || [r.st || '—', 'wait'];
+      const sub = key === 'fps' ? `${esc(r.modeName || r.mode)} · ${esc(r.map)}` : esc(r.map);
+      const pct = max ? Math.min(100, Math.round(n / max * 100)) : 0;
+      return `<div class="room${n ? ' hot' : ''}">
+        <div class="nm">${esc(r.name || r.id)}<small>${sub}</small></div>
+        <div class="pl">${n}<small>/${max}</small><span class="bar"><i style="width:${pct}%"></i></span></div>
+        <span class="st ${cls}">${esc(lbl)}</span></div>`;
+    });
+    if (rooms.length > MAX_ROWS) rows.push(`<div class="more">+ ${rooms.length - MAX_ROWS} more room${rooms.length - MAX_ROWS > 1 ? 's' : ''}</div>`);
+    // only re-render when something changed (keeps the row animation from replaying every poll)
+    const html = rows.join('');
+    if (roomsEl.dataset.h !== html) { roomsEl.innerHTML = html; roomsEl.dataset.h = html; }
+  }
+
+  // nudge: somebody is alone in a room, waiting for an opponent
+  const lonely = rooms.find(r => +r.n === 1 && r.st === 'waiting');
+  if (lonely) {
+    const what = key === 'fps' ? esc(lonely.modeName || lonely.mode) : 'a race';
+    callEl.innerHTML = `<b>1 player</b> is waiting in <b>${esc(lonely.name || lonely.id)}</b>. Join now to start ${what}.`;
+    callEl.className = 'callout show';
+  } else callEl.className = 'callout';
+}
+
+const onlineEl = $('online');
+let timer = 0, failures = 0;
+async function poll() {
+  clearTimeout(timer);
+  try {
+    const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 5000);
+    const r = await fetch('/status', { cache: 'no-store', signal: ctl.signal });
+    clearTimeout(to);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const st = await r.json();
+    failures = 0;
+    renderGame('fps', st.fps, true);
+    renderGame('race', st.race, true);
+    const total = (+st.fps?.players || 0) + (+st.race?.players || 0);
+    onlineEl.className = 'on';
+    onlineEl.innerHTML = `<span class="dot"></span>Server online · <b>${total}</b> ${total === 1 ? 'player' : 'players'} in game`;
+  } catch {
+    failures++;
+    if (failures >= 2 || !last.fps) { // ride out a single dropped poll
+      renderGame('fps', null, false); renderGame('race', null, false);
+      onlineEl.className = 'off';
+      onlineEl.innerHTML = '<span class="dot"></span>Server unreachable · retrying';
+    }
+  }
+  if (!document.hidden) timer = setTimeout(poll, 3000);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); else clearTimeout(timer); });
+poll();
+</script>
+</body>
+</html>
