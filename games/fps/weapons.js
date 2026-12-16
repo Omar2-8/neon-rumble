@@ -9,13 +9,14 @@ const WEAPONS = [
   { id: 'lmg', name: 'M249', dmg: 17, head: 1.5, rate: .085, mag: 80, reload: 3.6, spread: .028, pellets: 1, auto: true, range: 120, kick: .008, move: .85 },
   { id: 'shotgun', name: 'Remington 870', dmg: 12, head: 1.25, rate: .8, mag: 6, reload: 2.2, spread: .085, pellets: 9, auto: false, range: 35, kick: .035 },
   { id: 'rail', name: 'Barrett M82', dmg: 90, head: 1.75, rate: 1.25, mag: 5, reload: 2.3, spread: 0, pellets: 1, auto: false, range: 200, zoom: true, kick: .045 },
-  { id: 'rocket', name: 'RPG-7', dmg: 110, radius: 4, rate: .9, mag: 2, reload: 2.6, pellets: 1, auto: false, range: 200, projectile: 'rocket', speed: 26, kick: .03, move: .9 },
-  { id: 'gl', name: 'Milkor MGL', dmg: 100, radius: 3.5, rate: .65, mag: 4, reload: 2.4, pellets: 1, auto: false, range: 200, projectile: 'grenade', speed: 19, fuse: 1.8, kick: .025 },
   // Melee: left click slashes (backstab = instant kill), right click throws a knife (3 charges, one regrows every 4 s).
   { id: 'knife', name: 'KA-BAR', key: 'V', melee: true, dmg: 55, head: 1, backstab: 200, rate: .42, mag: 1, reload: 0, pellets: 1, auto: true, range: 2.4, kick: 0, move: 1.12,
     throwDmg: 100, throwSpeed: 30, throws: 3, throwRegen: 4, hitR: .45 },
   // Host only (admin players): a slow, massive fireball. Huge blast, big knockback, never hurts the host.
   { id: 'fireball', name: 'Fireball', key: 'F', hostOnly: true, dmg: 260, radius: 9, rate: 1.0, mag: 1, reload: 2.2, pellets: 1, auto: false, range: 250, projectile: 'fireball', speed: 20, kick: .07, self: 0, knock: 26, hitR: 1.2 },
+  // Throwable equipment (never a switchable gun: G / T throw it). Per-life counts, refilled on spawn. Server-authoritative fuse, bounce and damage.
+  { id: 'frag', name: 'M67 Frag', key: 'G', equip: true, dmg: 150, radius: 5, rate: .9, mag: 1, reload: 0, pellets: 1, auto: false, range: 200, projectile: 'frag', speed: 15, lob: 2.5, fuse: 2.6, count: 2, self: .5, kick: 0 },
+  { id: 'flash', name: 'M84 Flashbang', key: 'T', equip: true, radius: 16, rate: .9, mag: 1, reload: 0, pellets: 1, auto: false, range: 200, projectile: 'flash', speed: 15, lob: 2.5, fuse: 1.6, count: 1, kick: 0 },
 ];
 const WI = Object.fromEntries(WEAPONS.map((w, i) => [w.id, i]));
 module.exports = { WEAPONS, WI };
