@@ -1,6 +1,7 @@
 // Container Yard — first-person shooter server. Self-running rooms, no host: Free-for-all, Search & Destroy (two teams,
 // bomb plant/defuse, rounds) and Knives Only. Each room rotates through the maps and only starts a match with 2+ players.
 // Human movement is client-authoritative (smooth); damage, cooldowns, projectiles, respawns, rounds and the bomb are server-side.
+const { frame } = require('../../ws');
 const P = require('./physics');
 const { MAPS } = require('./maps');
 const { WEAPONS, WI } = require('./weapons');
@@ -619,10 +620,10 @@ class Room {
     };
     if (this.snd && sd && (R.state === 'playing' || R.state === 'intermission')) msg.sd = this.sdSnap(now);
     this.events = [];
-    const data = Buffer.from(JSON.stringify(msg));
+    const data = frame(0x1, Buffer.from(JSON.stringify(msg))); // one frame shared by every client in the room
     for (const p of this.players.values()) {
       if (p.conn.socket.writableLength > MAX_BUFFER) continue; // slow client: drop this snapshot instead of queueing lag
-      p.conn._send(0x1, data);
+      p.conn._raw(data);
     }
   }
 }
@@ -671,8 +672,8 @@ setInterval(() => {
   for (const r of rooms.values()) if (r.num >= 2 && !r.players.size && now - r.emptySince > ROOM_IDLE_MS) rooms.delete(r.id);
   if (now - lastLobby >= LOBBY_PUSH_MS && lobby.size) {
     lastLobby = now;
-    const s = Buffer.from(JSON.stringify({ t: 'rooms', list: roomList() }));
-    for (const c of lobby) if (!c.socket || c.socket.writableLength < MAX_BUFFER) c._send(0x1, s);
+    const s = frame(0x1, Buffer.from(JSON.stringify({ t: 'rooms', list: roomList() })));
+    for (const c of lobby) if (!c.socket || c.socket.writableLength < MAX_BUFFER) c._raw(s);
   }
 }, 1000 / TICK_HZ);
 

@@ -1,6 +1,15 @@
 // Minimal WebSocket connection (RFC 6455, text frames), no dependencies.
 const crypto = require('crypto');
 
+// Complete unmasked server→client frame (header + payload).
+function frame(op, payload) {
+  const len = payload.length; let h;
+  if (len < 126) h = Buffer.from([0x80 | op, len]);
+  else if (len < 65536) { h = Buffer.alloc(4); h[0] = 0x80 | op; h[1] = 126; h.writeUInt16BE(len, 2); }
+  else { h = Buffer.alloc(10); h[0] = 0x80 | op; h[1] = 127; h.writeBigUInt64BE(BigInt(len), 2); }
+  return Buffer.concat([h, payload]);
+}
+
 class Conn {
   constructor(socket) {
     this.socket = socket; this.buf = Buffer.alloc(0); this.open = true; this.closed = false;
@@ -29,12 +38,10 @@ class Conn {
   }
   _send(op, payload) {
     if (!this.open) return;
-    const len = payload.length; let h;
-    if (len < 126) h = Buffer.from([0x80 | op, len]);
-    else if (len < 65536) { h = Buffer.alloc(4); h[0] = 0x80 | op; h[1] = 126; h.writeUInt16BE(len, 2); }
-    else { h = Buffer.alloc(10); h[0] = 0x80 | op; h[1] = 127; h.writeBigUInt64BE(BigInt(len), 2); }
-    this.socket.write(Buffer.concat([h, payload]));
+    this.socket.write(frame(op, payload));
   }
+  // write a frame built once with frame(): a broadcast then costs one allocation instead of one per client
+  _raw(fr) { if (this.open) this.socket.write(fr); }
   send(obj) { this._send(0x1, Buffer.from(JSON.stringify(obj))); }
   close() { if (this.open) { this._send(0x8, Buffer.alloc(0)); this.open = false; this.socket.end(); } this._closed(); }
   _closed() { if (this.closed) return; this.closed = true; this.open = false; this.onclose && this.onclose(); }
@@ -51,4 +58,4 @@ function accept(req, socket) {
   return conn;
 }
 
-module.exports = { Conn, accept };
+module.exports = { Conn, accept, frame };

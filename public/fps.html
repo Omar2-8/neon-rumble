@@ -266,6 +266,7 @@
   @media (max-width: 980px) { .mcards { grid-template-columns: 1fr; } .mcard .md { min-height: 0; } }
   @media (max-width: 760px) { .cols { grid-template-columns: 1fr; } .logo { font-size: 52px; letter-spacing: 8px; } #f { flex-direction: column; align-items: center; } #sdbar .tm { min-width: 80px; } }
 </style>
+<script src="/session.js"></script>
 </head>
 <body>
 <div id="hud">
@@ -1563,7 +1564,7 @@ renderRooms(true);
 // ---- connection: one socket from page load; it carries the room list, then the match ----
 function connect() {
   let sock;
-  try { sock = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/fps`); } catch { reconnectTries++; setTimeout(connect, 2000); return; }
+  try { sock = new WebSocket(NR.wsUrl('/ws/fps')); } catch { reconnectTries++; setTimeout(connect, 2000); return; }
   ws = sock;
   sock.onopen = () => {
     reconnectTries = 0;
@@ -1578,11 +1579,14 @@ function connect() {
     if (myId) { rejoin = ROOM && ROOM.id; myId = null; me.alive = false; useSent = false; $('lost').style.display = 'block'; $('pause').style.display = 'none'; }
     else if (rejoin && reconnectTries > 8) exitToStart('Lost the connection to the server.');
     renderRooms(true);
+    if (replaced) { NR.showReplaced(() => { replaced = false; connect(); }); return; } // another tab took the session: stay out until asked
     setTimeout(connect, rejoin ? 1500 : 2500);
   };
 }
+let replaced = false;
 function onMessage(m) {
-  if (m.t === 's') { if (myId) onSnapshot(m); }
+  if (m.t === 'replaced') replaced = true;
+  else if (m.t === 's') { if (myId) onSnapshot(m); }
   else if (m.t === 'pong') {
     const now = performance.now(), rtt = now - m.c;
     net.samples.push({ rtt, off: m.ts - (m.c + rtt / 2) }); if (net.samples.length > 10) net.samples.shift();

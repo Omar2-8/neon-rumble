@@ -1,4 +1,5 @@
 // Neon Rumble 2D arena game (top-down). Served at /arena, WebSocket /ws/arena.
+const { frame } = require('../ws');
 // ---------- tuning ----------
 const W = 1600, H = 1000;
 const TICK_HZ = 60, SEND_EVERY = 2;            // simulate 60 Hz, broadcast 30 Hz
@@ -237,8 +238,8 @@ function broadcast(now) {
     ev: events,
   };
   events = [];
-  const data = Buffer.from(JSON.stringify(msg));
-  for (const p of players.values()) p.conn._send(0x1, data);
+  const data = frame(0x1, Buffer.from(JSON.stringify(msg))); // one frame shared by every client
+  for (const p of players.values()) if (p.conn.socket.writableLength < 256 * 1024) p.conn._raw(data); // slow client: drop this snapshot
 }
 
 function onConnect(conn) {

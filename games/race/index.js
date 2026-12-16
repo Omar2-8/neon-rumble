@@ -12,6 +12,7 @@
 //            lap = completed laps (0..lapsTotal); prog = lap + idx/N; pos 0 = not racing
 //   ev:      + {t:'state', st} on every state change; results entries also carry id and laps
 //   Also: {t:'pong', c, ts} for pings, {t:'left'} after leave, {t:'full'} / {t:'noroom'} on a failed join.
+const { frame } = require('../../ws');
 const { TRACKS, sampleTrack } = require('./tracks');
 
 const TICK_HZ = 60, SEND_HZ = 30;
@@ -328,18 +329,18 @@ setInterval(() => {
     if (now - room.lastSend >= 1000 / SEND_HZ - 2) {
       room.lastSend = now;
       if (!room.players.size) { room.events = []; continue; }
-      const data = Buffer.from(JSON.stringify(snapshot(room, now)));
+      const data = frame(0x1, Buffer.from(JSON.stringify(snapshot(room, now)))); // one frame shared by every client in the room
       for (const p of room.players.values()) {
         if (p.conn.socket.writableLength > MAX_BUFFER) continue; // slow client: drop this snapshot instead of queueing lag
-        p.conn._send(0x1, data);
+        p.conn._raw(data);
       }
     }
     if (room.id !== 'race-1' && room.emptySince && now - room.emptySince > EMPTY_ROOM_MS) rooms.delete(room.id);
   }
   if (now - lastLobby >= 2000 && lobby.size) {
     lastLobby = now;
-    const data = Buffer.from(JSON.stringify({ t: 'rooms', list: roomList() }));
-    for (const c of lobby) if (c.socket.writableLength <= MAX_BUFFER) c._send(0x1, data);
+    const data = frame(0x1, Buffer.from(JSON.stringify({ t: 'rooms', list: roomList() })));
+    for (const c of lobby) if (c.socket.writableLength <= MAX_BUFFER) c._raw(data);
   }
 }, 1000 / TICK_HZ);
 
