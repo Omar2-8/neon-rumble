@@ -5,9 +5,15 @@ const { frame } = require('../../ws');
 const P = require('./physics');
 const { MAPS } = require('./maps');
 const { WEAPONS, WI } = require('./weapons');
+const Bots = require('./bots');
 
 const TICK_HZ = 64, SEND_HZ = 32;                    // wake ~64 Hz, broadcast ~32 Hz per room
-const NEED = 2;                                       // humans needed to start a match
+const NEED = 2;                                       // players (humans + bots) needed to start a match
+// Bots keep a room playable when it is nearly empty: they top it up to BOT_FILL players (never more than BOT_MAX bots) while at least
+// one human is inside, and leave one by one as humans join. FPS_BOTS=0 turns them off (set it in the Render environment).
+const BOT_FILL = process.env.FPS_BOTS === undefined ? 3 : Math.max(0, Math.min(8, Number(process.env.FPS_BOTS) | 0)), BOT_MAX = 2;
+const BOT_LEVELS = ['normal', 'easy'], BOT_LOOKS = 4; // difficulty per bot slot; number of outfits the client knows (public/fps.html LOOKS)
+const BOT_CONN = { send() {}, _send() {}, _raw() {}, close() {}, socket: { writableLength: 0 } }; // bots have no socket
 const STARTING_MS = 8000, INTERMISSION_MS = 12_000, INVULN_MS = 1500, PACK_RESPAWN_MS = 15_000;
 const TIMEOUT_MS = 10_000, GHOST_MS = 120_000, MAX_BUFFER = 256 * 1024, ROOM_IDLE_MS = 60_000, LOBBY_PUSH_MS = 2000;
 // Search & Destroy timings (ms) and distances (m)
@@ -63,7 +69,7 @@ function prepMap(M) {
     }
     sites = [{ n: 'A', x: best[0][0], z: best[0][1], r: 4 }, { n: 'B', x: best[1][0], z: best[1][1], r: 4 }];
   }
-  c = { COL, teamSpawns, sites };
+  c = { COL, teamSpawns, sites, nav: null, M };
   mapCache.set(M.id, c);
   return c;
 }
@@ -78,17 +84,24 @@ class Room {
     this.ghosts = new Map();  // name -> { kills, deaths, team, matchId, until } for reconnecting players
     this.matchId = 0; this.lastSend = 0; this.emptySince = Date.now();
     this.sd = null;           // Search & Destroy match state while a match is running
+    this.bots = [];           // bot players (also in this.players); see syncBots
+    this.botApi = {
+      G: this, spawnProjectile: (p, w, o, d) => this.spawnProjectile(p, w, o, d), hitscan: (p, w, o, dirs, now) => this.botShot(p, w, o, dirs, now),
+      isEnemy: (a, b) => this.isEnemy(a, b), isEnabled: (p, i) => this.allowed.has(i), firstEnabled: () => this.M.allowed[0],
+    };
     this.loadMap(mapIdx);
     this.round = { state: 'waiting', endsAt: 0, nextAt: 0, results: null, next: null, win: null };
   }
   get snd() { return this.mode === 'snd'; }
-  get n() { return this.players.size; }
-  info() { return { id: this.id, name: this.name, mode: this.mode, modeName: this.M.name, map: this.MAP.name, n: this.n, max: this.M.max, st: this.round.state }; }
+  get n() { return this.players.size - this.bots.length; } // humans (what the lobby and the room limit count)
+  get total() { return this.players.size; }                 // humans + bots (what starts a match)
+  get NAV() { const c = this.mc; return c.nav || (c.nav = P.makeNav(c.M, c.COL)); } // bot navigation grid, built on first use per map
+  info() { return { id: this.id, name: this.name, mode: this.mode, modeName: this.M.name, map: this.MAP.name, n: this.n, max: this.M.max, st: this.round.state, bt: this.bots.length }; }
 
   loadMap(i) {
     this.mapIdx = ((i % MAPS.length) + MAPS.length) % MAPS.length; this.MAP = MAPS[this.mapIdx];
     const c = prepMap(this.MAP);
-    this.COL = c.COL; this.TS = c.teamSpawns; this.SITES = c.sites;
+    this.COL = c.COL; this.TS = c.teamSpawns; this.SITES = c.sites; this.mc = c;
     this.packs = this.M.packs ? this.MAP.packs.map(([x, z]) => ({ x, z, readyAt: 0 })) : [];
     this.projectiles = [];
   }
@@ -177,6 +190,7 @@ class Room {
       nf: this.M.gr ? FRAG.count : 0, ns: this.M.gr ? FLASH.count : 0, // grenades are per life
     });
     p.w = this.allowed.has(p.lo) ? p.lo : this.M.allowed[0]; // start with the chosen loadout weapon (validated), else the mode's first weapon
+    if (p.bot) { Bots.init(this.botApi); Bots.onSpawn(p); }
     p.life++;
     this.ev({ t: 'spawn', id: p.id, l: p.life, x: p.x, y: 0, z: p.z, yaw, w: p.w });
   }
@@ -196,6 +210,7 @@ class Room {
     if (by && by !== t && !this.isEnemy(by, t)) return; // no friendly fire
     const was = t.hp; t.hp = Math.max(0, Math.round(t.hp - dmg));
     this.ev({ t: 'hurt', id: t.id, by: by ? by.id : 0, x: by ? by.x : t.x, z: by ? by.z : t.z, hs: hs ? 1 : 0, m: WEAPONS[w] && WEAPONS[w].melee ? 1 : 0, d: was - t.hp });
+    if (t.bot) { Bots.init(this.botApi); Bots.onHurt(t, by, now); }
     if (t.hp <= 0) this.kill(t, by, w, hs, now);
   }
   kill(t, by, w, hs, now, bomb) {
@@ -281,6 +296,45 @@ class Room {
     if (Math.hypot(o[0] - eye[0], o[1] - eye[1], o[2] - eye[2]) > 2.5) o = eye; // a modified client cannot throw from across the map
     p[k]--; p.lastNade = now;
     this.spawnProjectile(p, m.w, { x: o[0], y: o[1], z: o[2] }, { x: d[0], y: d[1], z: d[2] });
+  }
+  // a bot's hitscan shot: same rays, hit boxes and damage rules as a human's reported hits, but resolved here
+  botShot(p, w, o, dirs, now) {
+    const W = WEAPONS[w], ends = [], hit = new Map();
+    for (const d of dirs) {
+      let t = P.worldHit(this.COL, o, d, W.range), who = null, head = false;
+      for (const q of this.players.values()) {
+        if (q === p || !q.alive || !this.isEnemy(p, q)) continue;
+        const th = P.rayBox(o, d, P.headBox(q)), tb = P.rayBox(o, d, P.bodyBox(q));
+        if (th !== null && th < t) { t = th; who = q; head = true; }
+        if (tb !== null && tb < t) { t = tb; who = q; head = false; }
+      }
+      ends.push([r2(o.x + d.x * t), r2(o.y + d.y * t), r2(o.z + d.z * t)]);
+      if (who) { const h = hit.get(who) || [0, 0]; h[0]++; if (head) h[1]++; hit.set(who, h); }
+    }
+    this.ev({ t: 'shot', id: p.id, w, o: [r2(o.x), r2(o.y), r2(o.z)], e: ends });
+    for (const [q, [n, hs]] of hit) { const [dmg, flag] = Room.hitDamage(p, q, W, n, hs); this.damage(q, dmg, p, w, flag, now); }
+  }
+  // keep the bot count right for the humans inside: top up while at least one human is here, drop the newest as humans join
+  syncBots(now) {
+    const humans = this.players.size - this.bots.length;
+    const want = humans ? Math.max(0, Math.min(BOT_MAX, BOT_FILL - humans)) : 0;
+    while (this.bots.length > want) this.dropBot(now);
+    while (this.bots.length < want) this.addBot(now);
+  }
+  addBot(now) {
+    const used = new Set([...this.players.values()].map(q => q.name)), look = [1, 2, 3, 4].find(l => l <= BOT_LOOKS && !this.bots.some(b => b.lk === l)) || 1;
+    const p = this.makePlayer(Bots.pickName(used), BOT_CONN);
+    Object.assign(p, { bot: Bots.create(BOT_LEVELS[this.bots.length % BOT_LEVELS.length]), lk: look, vy: 0, onGround: true });
+    if (this.snd) this.assignTeam(p);
+    this.players.set(p.id, p); this.bots.push(p);
+    if (this.snd && this.sd && this.round.state === 'playing' && this.sd.ph !== 'freeze') this.park(p); // same rule as humans: wait for the next round
+    else this.spawn(p, now);
+    if (this.snd) this.balance(now, false);
+  }
+  dropBot(now) {
+    let p = this.bots[this.bots.length - 1];
+    if (this.snd) { const c = this.teamCounts(), big = c[0] > c[1] ? 0 : c[1] > c[0] ? 1 : -1; p = [...this.bots].reverse().find(b => b.team === big) || p; }
+    this.remove(p, now);
   }
   // visible from a to b, with no wall between?
   clear(ax, ay, az, bx, by, bz) { return P.los(this.COL, { x: ax, y: ay, z: az }, { x: bx, y: by, z: bz }); }
@@ -406,7 +460,7 @@ class Room {
     this.loadMap(this.mapIdx + 1);
     this.sendAll({ t: 'map', map: this.mapInfo(), mi: this.mapIdx });
     this.sd = null; this.resetScores();
-    const enough = this.n >= NEED;
+    const enough = this.total >= NEED;
     this.round = { state: enough ? 'starting' : 'waiting', endsAt: enough ? now + STARTING_MS : 0, nextAt: 0, results: null, next: null, win: null };
     this.balance(now, false);
     for (const p of this.players.values()) this.spawn(p, now);
@@ -427,7 +481,7 @@ class Room {
       const team = side === 0 ? sd.att : 1 - sd.att, pts = shuffle(this.TS[side].slice());
       [...this.players.values()].filter(p => p.team === team).forEach((p, i) => this.spawn(p, now, pts[i % pts.length]));
     }
-    const atk = [...this.players.values()].filter(p => p.alive && p.team === sd.att);
+    const atk = [...this.players.values()].filter(p => p.alive && p.team === sd.att && !p.bot); // bots do not plant, so a human carries the bomb
     if (atk.length) {
       const c = atk[Math.floor(Math.random() * atk.length)];
       sd.bomb = { st: 'carried', by: c.id, x: c.x, y: c.y, z: c.z, site: null };
@@ -533,7 +587,7 @@ class Room {
       else { b.x = r2(c.x); b.y = r2(c.y); b.z = r2(c.z); }
     } else if (b.st === 'dropped' && sd.ph !== 'planted') {
       for (const p of this.players.values()) {
-        if (!p.alive || p.team !== sd.att || Math.hypot(p.x - b.x, p.z - b.z) >= SD.PICK_R || Math.abs(p.y - b.y) > 1.6) continue;
+        if (!p.alive || p.bot || p.team !== sd.att || Math.hypot(p.x - b.x, p.z - b.z) >= SD.PICK_R || Math.abs(p.y - b.y) > 1.6) continue;
         sd.bomb = { st: 'carried', by: p.id, x: r2(p.x), y: r2(p.y), z: r2(p.z), site: null };
         this.ev({ t: 'bombpick', by: p.id });
         break;
@@ -584,21 +638,26 @@ class Room {
   }
   remove(p, now) {
     if (!this.players.delete(p.id)) return;
+    if (p.bot) this.bots.splice(this.bots.indexOf(p), 1);
     const sd = this.sd;
     if (sd) {
       if (sd.bomb.st === 'carried' && sd.bomb.by === p.id) this.dropBomb(p.alive ? p : null);
       if (sd.act && sd.act.id === p.id) sd.act = null;
     }
-    this.ghosts.set(p.name, { kills: p.kills, deaths: p.deaths, team: p.team, matchId: this.matchId, until: now + GHOST_MS });
-    this.feed(`${p.name} left`, this.colorOf(p));
+    if (!p.bot) { // bots come and go quietly
+      this.ghosts.set(p.name, { kills: p.kills, deaths: p.deaths, team: p.team, matchId: this.matchId, until: now + GHOST_MS });
+      this.feed(`${p.name} left`, this.colorOf(p));
+    }
     if (!this.players.size) this.emptySince = now;
   }
 
   // ---------- simulation ----------
   tick(dt) {
-    const now = Date.now(), st = this.round.state;
-    if (st === 'waiting' && this.n >= NEED) this.setStarting(now);
-    else if ((st === 'starting' || st === 'playing') && this.n < NEED) this.setWaiting(now, true);
+    const now = Date.now();
+    this.syncBots(now);
+    const st = this.round.state;
+    if (st === 'waiting' && this.total >= NEED) this.setStarting(now);
+    else if ((st === 'starting' || st === 'playing') && this.total < NEED) this.setWaiting(now, true);
     else if (st === 'starting' && now >= this.round.endsAt) this.startMatch(now);
     else if (st === 'playing' && !this.snd && now >= this.round.endsAt) this.endMatch(now);
     else if (st === 'intermission' && now >= this.round.nextAt) this.nextMap(now);
@@ -606,10 +665,11 @@ class Room {
 
     const state = this.round.state, noRespawn = state === 'intermission' || (this.snd && state === 'playing');
     for (const p of this.players.values()) {
-      if (now - p.lastMsg > TIMEOUT_MS) { p.conn.close(); continue; }
+      if (!p.bot && now - p.lastMsg > TIMEOUT_MS) { p.conn.close(); continue; }
       if (!p.alive && !noRespawn && now >= p.respawnAt) this.spawn(p, now);
       if (p.kn < KNIFE.throws && now >= p.knAt) { p.kn++; p.knAt = now + KNIFE.throwRegen * 1000; }
     }
+    if (this.bots.length && this.canFight()) { Bots.init(this.botApi); for (const p of this.bots) Bots.update(p, dt, now); } // bots move and fight only while humans can
     this.stepProjectiles(dt, now);
 
     this.packs.forEach((k, i) => {
@@ -647,12 +707,12 @@ class Room {
     const msg = {
       t: 's', ts: now, mi: this.mapIdx,
       rd: {
-        st: R.state, left: this.roundLeft(now), need: NEED, n: this.n, res: R.results, next: R.next,
+        st: R.state, left: this.roundLeft(now), need: NEED, n: this.total, res: R.results, next: R.next,
         fl: this.snd ? SD.TARGET : this.M.kills, mode: this.mode, ts: sd ? sd.wins : [0, 0], win: R.win,
       },
       cf: { mode: this.mode, allowed: this.M.allowed },
       p: [...this.players.values()].map(p => ({
-        id: p.id, n: p.name, c: this.colorOf(p), tm: p.team, b: 0, x: r2(p.x), y: r2(p.y), z: r2(p.z), yw: r2(p.yaw), pt: r2(p.pitch), w: p.w,
+        id: p.id, n: p.name, c: this.colorOf(p), tm: p.team, b: p.lk || 0, x: r2(p.x), y: r2(p.y), z: r2(p.z), yw: r2(p.yaw), pt: r2(p.pitch), w: p.w,
         hp: p.hp, al: p.alive ? 1 : 0, iv: now < p.invulnUntil ? 1 : 0, k: p.kills, d: p.deaths, pg: p.ping, kn: p.kn, gr: p.nf * 10 + p.ns, cr: p.cr || 0,
         rs: p.alive || sndPlay ? 0 : Math.max(0, p.respawnAt - now),
       })),
@@ -664,7 +724,7 @@ class Room {
     this.events = [];
     const data = frame(0x1, Buffer.from(JSON.stringify(msg))); // one frame shared by every client in the room
     for (const p of this.players.values()) {
-      if (p.conn.socket.writableLength > MAX_BUFFER) continue; // slow client: drop this snapshot instead of queueing lag
+      if (p.bot || p.conn.socket.writableLength > MAX_BUFFER) continue; // slow client: drop this snapshot instead of queueing lag
       p.conn._raw(data);
     }
   }
