@@ -1126,6 +1126,7 @@ function sndOk(cost) {
   if (sndBudget < cost) return false; sndBudget -= cost; return true;
 }
 function gunSound(w, vol, dist = 0) { // dist 0 = our own gun; > 0 = a remote shooter that far away
+  if (dist < 30 && !(WEAPONS[w].melee || WEAPONS[w].equip)) petShot = true; // startles nearby pets
   const L = SND[WEAPONS[w].id]; if (!L || !ac || muted) return;
   if (dist > 0 && (dist > 90 || !sndOk(L.length * 3))) return;
   const far = dist > 26, bus = far ? busFar : dist > 11 ? busMid : null, S = far ? L.slice(0, 2) : L;
@@ -1160,7 +1161,7 @@ function applyTheme(th) {
   renderer.toneMappingExposure = th.exposure; applyBloom();
   buildEnv();
 }
-function buildWorld() { buildWorldInner(); applyGfx(); }
+function buildWorld() { buildWorldInner(); applyGfx(); petMap = null; }
 function buildWorldInner() {
   lampLights.length = 0;
   if (world) { scene.remove(world); world.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
@@ -2591,6 +2592,143 @@ function updateRainAudio() {
   } else if (!want && rainSnd) { try { rainSnd.s.stop(); } catch { } rainSnd = null; }
 }
 
+// ===================== pets =====================
+// Cosmetic critters modelled on the Claude Code mascot: a chunky orange block with square eyes, arm nubs and four stubby legs. Client-only: they are not players, are not in
+// snapshots, never block movement or shots, and every client runs its own. Bodies share one baked buffer, eyes another (2 draw calls a pet) plus one instanced blob shadow for all.
+const PET_MAX = 3, PET_N = { high: 3, medium: 2, low: 1 }, PET_CULL = 70; // pets simulated per gfx level; farther than PET_CULL metres they are hidden and not updated
+const PET_LOOK = [{ tint: '#ffffff', s: 1.1, pitch: 1 }, { tint: '#ffe2d0', s: .92, pitch: 1.28 }, { tint: '#f0b9a0', s: 1.28, pitch: .8 }];
+const PET_IDLE = 0, PET_WANDER = 1, PET_COME = 2, PET_FLEE = 3;
+const pets = [], petBoxes = [], _pS = new THREE.Vector3(), _pq = new THREE.Quaternion();
+let petBodyGeo = null, petEyeGeo = null, petEyeMat = null, petShadow = null, petMap = null, petShot = false, petSndAt = 0;
+function petPaint(g, c) {
+  _gk.set(c); const n = g.attributes.position.count, a = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { a[i * 3] = _gk.r; a[i * 3 + 1] = _gk.g; a[i * 3 + 2] = _gk.b; }
+  g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g;
+}
+function petPart(g, c, x, y, z, sx, sy, sz, rz) { g.applyMatrix4(_gm.compose(_gv.set(x, y, z), _gq.setFromEuler(_ge.set(0, 0, rz || 0)), _pS.set(sx, sy, sz))); return petPaint(g, c); }
+// built the first time a pet is needed; all pets share these buffers, so a map change never allocates or frees any geometry. Origin = body centre, front is +z, feet at y -.36
+function petsInit() {
+  const O = '#d97757', D = '#c4633f', K = '#1b1410', B = (c, w, h, d, x, y, z, rz) => petPart(new THREE.BoxGeometry(w, h, d), c, x, y, z, 1, 1, 1, rz), body = [];
+  body.push(B(O, .56, .44, .36, 0, 0, 0));                                   // torso
+  for (const sx of [-1, 1]) body.push(B(O, .14, .15, .2, sx * .35, -.06, 0)); // arm nubs
+  for (const x of [-.2, -.065, .065, .2]) body.push(B(D, .09, .14, .1, x, -.29, 0)); // four stubby legs
+  for (const sx of [-1, 1]) body.push(B('#ff9a8a', .075, .04, .01, sx * .185, -.045, .182)); // blush
+  for (const x of [-.034, 0, .034]) body.push(B(K, .035, .014, .01, x, -.075 + (x ? .014 : 0), .182)); // little smile (ends higher)
+  const eyes = []; // eye centre is the mesh origin (y .05) so scaling y blinks around it
+  for (const sx of [-1, 1]) eyes.push(petPart(new THREE.BoxGeometry(.07, .13, .02), K, sx * .1, 0, .184, 1, 1, 1));
+  petBodyGeo = mergeGeo(body); petEyeGeo = mergeGeo(eyes);
+  petEyeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .35, metalness: 0 });
+  petShadow = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: .3, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), PET_MAX);
+  petShadow.instanceMatrix.setUsage(THREE.DynamicDrawUsage); petShadow.frustumCulled = false; petShadow.renderOrder = 1; scene.add(petShadow);
+  for (let i = 0; i < PET_MAX; i++) {
+    const L = PET_LOOK[i], g = new THREE.Group(), m = new THREE.Mesh(petBodyGeo, new THREE.MeshStandardMaterial({ vertexColors: true, color: L.tint, roughness: .72, metalness: 0 })), e = new THREE.Mesh(petEyeGeo, petEyeMat);
+    e.position.y = .05; g.rotation.order = 'YXZ'; g.add(m, e); g.visible = false; scene.add(g);
+    pets.push({ g, eyes: e, s: L.s, pitch: L.pitch, base: .36 * L.s, R: .36 * L.s, on: false, wait: 0, st: PET_IDLE, t: 0, x: 0, z: 0, yaw: 0, tx: 0, tz: 0, hy: 0, vy: 0, ph: 0, land: 0, bl: 1 + i, bd: 0,
+      cool: 3 + i * 4, hcd: 0, talk: 3 + i * 2, play: 5 + i * 3, face: 0, look: 0, lyaw: 0, stuck: 0 });
+  }
+}
+// ground-level collision: boxes the pet would run into (anything that reaches below .8 m and is taller than a decal); bridges and trailers overhead are ignored
+function petsReset() {
+  if (!pets.length) petsInit();
+  petMap = MAP; petBoxes.length = 0;
+  for (const b of worldBoxes) if (b.minY < .8 && b.maxY > .12) petBoxes.push(b.minX, b.maxX, b.minZ, b.maxZ);
+  for (const p of pets) { p.on = false; p.wait = 0; p.hy = p.vy = 0; }
+}
+function petBlocked(x, z, r) {
+  if (x < r + .3 || z < r + .3 || x > MAP.w - r - .3 || z > MAP.d - r - .3) return true;
+  const B = petBoxes; for (let i = 0; i < B.length; i += 4) if (x + r > B[i] && x - r < B[i + 1] && z + r > B[i + 2] && z - r < B[i + 3]) return true;
+  return false;
+}
+function petSpawn(p, cx, cz) { // somewhere open, preferably 6-24 m from the player so it is soon seen
+  let bx = 0, bz = 0, found = false;
+  for (let k = 0; k < 40; k++) {
+    const x = 1 + Math.random() * (MAP.w - 2), z = 1 + Math.random() * (MAP.d - 2); if (petBlocked(x, z, p.R + .2)) continue;
+    if (!found) { bx = x; bz = z; found = true; }
+    const dd = Math.sqrt((x - cx) * (x - cx) + (z - cz) * (z - cz)); if (dd > 6 && dd < 24) { bx = x; bz = z; break; }
+  }
+  if (!found) { p.wait = 1; return; }
+  p.on = true; p.x = bx; p.z = bz; p.yaw = Math.random() * 6.2832; p.st = PET_IDLE; p.t = .5 + Math.random() * 2; p.look = 0; p.face = 0; p.stuck = 0;
+}
+function petPick(p) { // a random open spot 3-10 m away
+  p.st = PET_WANDER; p.t = 8; p.stuck = 0;
+  for (let k = 0; k < 10; k++) {
+    const a = Math.random() * 6.2832, r = 3 + Math.random() * 7, x = p.x + Math.sin(a) * r, z = p.z + Math.cos(a) * r;
+    if (!petBlocked(x, z, p.R + .15)) { p.tx = x; p.tz = z; return; }
+  }
+  p.st = PET_IDLE; p.t = 1; // boxed in: wait and look around, try again
+}
+function petHop(p, v) { if (p.hy <= .002) { p.vy = v; p.hy = .003; } }
+function petStep(p, ux, uz, sp, dt) {
+  const nx = p.x + ux * sp * dt, nz = p.z + uz * sp * dt; let moved = false;
+  if (!petBlocked(nx, p.z, p.R)) { p.x = nx; moved = true; }
+  if (!petBlocked(p.x, nz, p.R)) { p.z = nz; moved = true; }
+  return moved;
+}
+// tiny synthesized voices (0 notice chirp, 1 hop boing, 2 scared squeak, 3 happy trill, 4 idle murmur); each pet has its own pitch, volume falls with distance,
+// and they share the remote-shot audio budget plus a global gap so they can never flood the audio graph
+function petSay(p, kind, d) {
+  if (!ac || muted || d > 20 || performance.now() - petSndAt < 250 || !sndOk(7)) return;
+  petSndAt = performance.now();
+  const v = 1 / (1 + d / 4), bus = d > 11 ? busMid : null, k = p.pitch;
+  if (kind === 0) { tone(820 * k, .08, 'triangle', .05 * v, 1250 * k, 0, bus); tone(1150 * k, .1, 'triangle', .05 * v, 1800 * k, .09, bus); }
+  else if (kind === 1) tone(330 * k, .13, 'sine', .06 * v, 700 * k, 0, bus);
+  else if (kind === 2) { tone(1700 * k, .05, 'sine', .05 * v, 2500 * k, 0, bus); tone(1900 * k, .07, 'sine', .045 * v, 2800 * k, .07, bus); }
+  else if (kind === 3) { for (let i = 0; i < 4; i++) tone((900 + i * 160) * k, .06, 'triangle', .04 * v, null, i * .065, bus); }
+  else { tone(520 * k, .07, 'sine', .04 * v, 640 * k, 0, bus); tone(600 * k, .09, 'sine', .035 * v, 480 * k, .08, bus); }
+}
+function petHide(p, i) { p.g.visible = false; petShadow.setMatrixAt(i, _m4.makeScale(0, 0, 0)); }
+function updatePets(dt) {
+  if (petMap !== MAP) petsReset();
+  const want = PET_N[gfx] || 1, cx = camera.position.x, cz = camera.position.z, shot = petShot; petShot = false;
+  for (let i = 0; i < PET_MAX; i++) {
+    const p = pets[i];
+    if (i >= want) { petHide(p, i); continue; }
+    if (!p.on) { if ((p.wait -= dt) <= 0) petSpawn(p, cx, cz); if (!p.on) { petHide(p, i); continue; } }
+    const dx = cx - p.x, dz = cz - p.z, d2 = dx * dx + dz * dz;
+    if (d2 > PET_CULL * PET_CULL) { petHide(p, i); continue; }
+    const d = Math.sqrt(d2);
+    p.t -= dt; p.cool -= dt; p.hcd -= dt; p.talk -= dt; p.play -= dt;
+    // reactions: a shot nearby startles it into a hop and a short dash away; seeing the player close up makes it chirp, hop and maybe trot over
+    if (shot && d < 16 && p.hcd <= 0) {
+      p.hcd = 3; petHop(p, 5); petSay(p, 2, d); p.st = PET_FLEE; p.t = 1.2 + Math.random();
+      const k = d > .1 ? 8 / d : 0; p.tx = p.x - dx * k + (Math.random() - .5) * 3; p.tz = p.z - dz * k + (Math.random() - .5) * 3;
+    } else if (p.st !== PET_FLEE && p.st !== PET_COME && d < 6 && p.cool <= 0) {
+      p.cool = 14 + Math.random() * 10; petHop(p, 3.8); petSay(p, 0, d);
+      if (Math.random() < .55) { p.st = PET_COME; p.t = 7; } else { p.st = PET_IDLE; p.t = 2.5; p.face = 2.5; }
+    } else if (p.st !== PET_FLEE && d < 1.1 && p.hcd <= 0) { // too close: hop and scoot
+      p.hcd = 2; petHop(p, 4); petSay(p, 1, d); petPick(p);
+    } else if (p.st === PET_WANDER && p.play <= 0) { p.play = 6 + Math.random() * 8; petHop(p, 3.4); petSay(p, 1, d); }
+    if ((p.st === PET_IDLE || p.st === PET_WANDER) && p.talk <= 0) { p.talk = 7 + Math.random() * 9; if (d < 16) petSay(p, 4, d); }
+    let sp = 0, ux = 0, uz = 0, wantYaw = p.yaw;
+    if (p.st === PET_IDLE) {
+      if (p.face > 0) { p.face -= dt; p.lyaw = Math.atan2(dx, dz); }
+      else if ((p.look -= dt) <= 0) { p.lyaw = Math.random() * 6.2832; p.look = .8 + Math.random() * 1.4; }
+      wantYaw = p.lyaw; if (p.t <= 0) petPick(p);
+    } else {
+      const ex = (p.st === PET_COME ? cx : p.tx) - p.x, ez = (p.st === PET_COME ? cz : p.tz) - p.z, el = Math.sqrt(ex * ex + ez * ez);
+      if (p.st === PET_COME && el < 1.7) { p.st = PET_IDLE; p.t = 3 + Math.random() * 3; p.face = p.t; petHop(p, 3.2); petSay(p, 3, d); }
+      else if (el < .3 || p.t <= 0 || p.stuck > .35) { if (p.st === PET_WANDER && Math.random() < .45) petPick(p); else { p.st = PET_IDLE; p.t = 1.5 + Math.random() * 3; p.look = 0; p.face = 0; p.stuck = 0; } }
+      else {
+        ux = ex / el; uz = ez / el; sp = (p.st === PET_FLEE ? 4.2 : p.st === PET_COME ? 2.8 : 1.7) * p.s; wantYaw = Math.atan2(ux, uz);
+        if (petStep(p, ux, uz, sp, dt)) p.stuck = Math.max(0, p.stuck - dt); else p.stuck += dt;
+      }
+    }
+    let da = wantYaw - p.yaw; da -= 6.2832 * Math.round(da / 6.2832); p.yaw += da * (1 - Math.exp(-12 * dt));
+    if (p.hy > 0) { p.vy -= 18 * dt; p.hy += p.vy * dt; if (p.hy <= 0) { p.hy = 0; if (p.vy < -2) p.land = .13; p.vy = 0; } }
+    const moving = sp > 0; if (moving) p.ph += dt * (7 + sp * 2.2);
+    let sq = p.vy * .014; if (p.land > 0) { p.land -= dt; sq = -.16 * p.land / .13; } sq = sq > .2 ? .2 : sq < -.2 ? -.2 : sq; // stretch on the way up, squash on landing
+    p.g.visible = true;
+    p.g.position.set(p.x, p.base * (1 + sq) + p.hy + (moving ? Math.abs(Math.sin(p.ph)) * .05 : 0), p.z);
+    p.g.rotation.set(moving ? .1 : 0, p.yaw, moving ? Math.sin(p.ph) * .16 : 0);
+    p.g.scale.set(p.s * (1 - sq * .6), p.s * (1 + sq), p.s * (1 - sq * .6));
+    let es = 1; if ((p.bl -= dt) <= 0 && p.bd <= 0) { p.bd = .16; p.bl = 2 + Math.random() * 3.5; }
+    if (p.bd > 0) { p.bd -= dt; es = Math.max(.1, Math.abs(p.bd - .08) / .08); } p.eyes.scale.y = es; // blink
+    const sr = p.R * 1.5 * Math.max(.4, 1 - p.hy * .8);
+    petShadow.setMatrixAt(i, _m4.compose(_gv.set(p.x, .03, p.z), _pq, _ds.set(sr, 1, sr)));
+  }
+  petShadow.instanceMatrix.needsUpdate = true;
+}
+
 // ===================== main loop =====================
 let lastT = performance.now();
 function frame() {
@@ -2624,7 +2762,7 @@ function frame() {
     sky.position.copy(camera.position);
     flashLight.intensity = Math.max(0, flashLight.intensity - dt * 120);
     boomLight.intensity = Math.max(0, boomLight.intensity - dt * 220);
-    updateViewModel(dt, now);
+    updateViewModel(dt, now); updatePets(dt);
     updateSd(now, dt); updateRain(dt, now);
     if (myId) { updateHud(now); updateDmgNums(now); }
   }
