@@ -189,7 +189,9 @@ class Room {
       invulnUntil: this.snd ? 0 : now + INVULN_MS, useOn: false, anchor: { x: pt[0], z: pt[1] },
       nf: this.M.gr ? FRAG.count : 0, ns: this.M.gr ? FLASH.count : 0, // grenades are per life
     });
-    p.w = this.allowed.has(p.lo) ? p.lo : this.M.allowed[0]; // start with the chosen loadout weapon (validated), else the mode's first weapon
+    // first spawn, or after changing the starting weapon: the chosen loadout (else the mode's first weapon); every later spawn: the weapon held at death
+    if (!(p.life > 0 && !p.loNew && this.allowed.has(p.w))) p.w = this.allowed.has(p.lo) ? p.lo : this.M.allowed[0];
+    p.loNew = false;
     if (p.bot) { Bots.init(this.botApi); Bots.onSpawn(p); }
     p.life++;
     this.ev({ t: 'spawn', id: p.id, l: p.life, x: p.x, y: 0, z: p.z, yaw, w: p.w });
@@ -197,7 +199,8 @@ class Room {
   // starting weapon: a gun id string from the client, accepted only if this room allows it (never host-only, equipment or removed weapons)
   setLoadout(p, id) {
     const i = typeof id === 'string' && id.length < 16 && Object.hasOwn(WI, id) ? WI[id] : -1;
-    p.lo = i >= 0 && this.allowed.has(i) && !WEAPONS[i].melee ? i : -1;
+    const lo = i >= 0 && this.allowed.has(i) && !WEAPONS[i].melee ? i : -1;
+    if (lo !== p.lo) p.loNew = true; p.lo = lo;
   }
   // put a player who must spectate (S&D mid-round join) at their side without making them alive
   park(p) {

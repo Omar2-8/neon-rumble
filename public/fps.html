@@ -194,6 +194,12 @@
   #pause button.sec:hover { background: rgba(255,255,255,.14); }
   #pause button.leave { background: rgba(255,77,66,.16); color: #ffb3ad; font-size: 13px; letter-spacing: 2px; box-shadow: inset 0 0 0 1px rgba(255,77,66,.45); }
   #pause button.leave:hover { background: rgba(255,77,66,.3); color: #fff; }
+  #ms { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 12px; }
+  #ms label, #ms span { font-size: 11.5px; letter-spacing: 3px; color: var(--dim); font-weight: 700; }
+  #ms b, #pause label b { color: var(--acc); letter-spacing: 1px; }
+  #ms input[type=number], #pause input[type=number] { font: inherit; background: #12151c; color: #fff; border: 1px solid #343a46; padding: 6px 8px; width: 88px; }
+  #ms input[type=range], #pause input[type=range] { width: 140px; accent-color: var(--acc); }
+  #ms .sensHint { flex-basis: 100%; text-align: center; font-size: 11px; color: var(--dim); letter-spacing: .4px; }
   #lo { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 12px; }
   #lo label { font-size: 11.5px; letter-spacing: 3px; color: var(--dim); font-weight: 700; }
   #lochips { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
@@ -329,10 +335,13 @@
     <div id="srvinfo"></div>
     <div class="row"><label>Graphics</label><select id="gfxSel"><option value="auto">Auto (lowers if FPS drops)</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low (fastest)</option></select></div>
     <div class="row"><label>Start weapon</label><select id="loSel"></select></div>
+    <div class="row"><label>Mouse DPI</label><input class="dpiIn" type="number" min="100" max="32000" step="50"></div>
+    <div class="row"><label>Sensitivity <b class="sensVal"></b></label><input class="sensIn" type="range" min="0.2" max="4" step="0.05"></div>
+    <div class="hint sensHint"></div>
     <button id="resume">RESUME</button>
     <button id="muteBtn" class="sec"></button>
     <button id="leaveBtn" class="leave">LEAVE ROOM</button>
-    <div class="hint" id="pausehint">Start weapon applies when you respawn (Knives Only always starts with the knife) · rooms run on their own · the map changes after every match</div>
+    <div class="hint" id="pausehint">You respawn with the weapon you last held; a new Start weapon applies at your next respawn · rooms run on their own · the map changes after every match</div>
   </div>
 </div>
 <div id="start">
@@ -346,6 +355,7 @@
     </div>
     <form id="f" autocomplete="off"><label for="name">CALLSIGN</label><input id="name" maxlength="14" placeholder="Your name" autocomplete="off" spellcheck="false"></form>
     <div id="lo"><label>STARTING WEAPON</label><div id="lochips"></div></div>
+    <div id="ms"><label>MOUSE</label><span>DPI</span><input class="dpiIn" type="number" min="100" max="32000" step="50"><span>SENS</span><input class="sensIn" type="range" min="0.2" max="4" step="0.05"><b class="sensVal"></b><div class="sensHint"></div></div>
     <div id="err"></div>
     <div class="mcards">
       <div class="glass mcard ffa" data-mode="ffa">
@@ -1708,18 +1718,37 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => { keys[e.code] = false; if (e.code === 'Tab') $('board').style.display = 'none'; if (e.code === 'KeyE') sendUse(false); });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; trigger = aiming = false; sendUse(false); });
 canvas.addEventListener('click', () => { if (myId && !locked) lock(); });
-function lock() { try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch { } }
+function lock() { // raw input (no OS acceleration or cursor re-centring jumps); browsers that refuse the option get the plain lock
+  const plain = () => { try { const q = canvas.requestPointerLock(); if (q && q.catch) q.catch(() => {}); } catch { } };
+  try { const p = canvas.requestPointerLock({ unadjustedMovement: true }); if (p && p.catch) p.catch(plain); } catch { plain(); }
+}
 document.addEventListener('pointerlockchange', () => {
   locked = document.pointerLockElement === canvas;
   $('pause').style.display = locked || !myId ? 'none' : 'block';
   if (!locked) { trigger = aiming = false; for (const k in keys) keys[k] = false; sendUse(false); }
   if (!locked && myId) syncMenus(latest);
 });
+// mouse: turn speed is normalised by the player's own DPI (800 DPI at 1.00x = the original feel), so the same hand movement turns the same on any mouse without touching OS settings
+let mDpi = 800, mSens = 1, mRad = .0022;
+function setMouse(dpi, sens) {
+  mDpi = clampN(Math.round(dpi) || 800, 100, 32000); mSens = clampN(+sens || 1, .2, 4); mRad = .0022 * mSens * 800 / mDpi;
+  localStorage.setItem('cy-dpi', mDpi); localStorage.setItem('cy-sens', mSens);
+  const cm = (2 * Math.PI / mRad) / mDpi * 2.54;
+  for (const e of document.querySelectorAll('.dpiIn')) if (document.activeElement !== e) e.value = mDpi;
+  for (const e of document.querySelectorAll('.sensIn')) e.value = mSens;
+  for (const e of document.querySelectorAll('.sensVal')) e.textContent = mSens.toFixed(2) + 'x';
+  for (const e of document.querySelectorAll('.sensHint')) e.textContent = '≈ ' + cm.toFixed(1) + ' cm of mouse travel for a full 360° turn';
+}
+for (const e of document.querySelectorAll('.dpiIn')) e.addEventListener('change', () => { setMouse(+e.value, mSens); e.value = mDpi; });
+for (const e of document.querySelectorAll('.sensIn')) e.addEventListener('input', () => setMouse(mDpi, +e.value));
+setMouse(+localStorage.getItem('cy-dpi') || 800, +localStorage.getItem('cy-sens') || 1);
 addEventListener('mousemove', e => {
   if (!locked || !me.alive) return;
-  const sens = .0022 * Math.min(1, fov / 78);
-  vmMouse.x += e.movementX; vmMouse.y += e.movementY;
-  me.yaw -= e.movementX * sens; me.pitch = Math.max(-1.55, Math.min(1.55, me.pitch - e.movementY * sens));
+  const dx = e.movementX, dy = e.movementY;
+  if (!(Math.abs(dx) < 800 && Math.abs(dy) < 800)) return; // a pointer-lock glitch on a very fast flick reports a huge jump: ignore it instead of slamming the view to the top or bottom
+  const sens = mRad * Math.min(1, fov / 78);
+  vmMouse.x += dx; vmMouse.y += dy;
+  me.yaw -= dx * sens; me.pitch = Math.max(-1.55, Math.min(1.55, me.pitch - dy * sens));
 });
 addEventListener('mousedown', e => {
   if (!locked) return;
