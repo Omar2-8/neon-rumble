@@ -113,7 +113,41 @@ const TRACKS = [
       [-344, 15, 240, 15], [-336, 10, 304, 15], [-296, 4, 352, 15],
     ],
   },
-
+  // 6 ── Sunset Ridge: wide, rolling grass circuit at golden hour. A long pit straight into a fast right-hander, a climb
+  // through a flowing complex to the ridge top, a hairpin-and-esses section and a long sweeping descent back to
+  // the line. Wide (16 m) for overtaking; every corner has a clear line and run-off.
+  {
+    id: 'sunset', name: 'Sunset Ridge', laps: 3, width: 16,
+    theme: {
+      sky: ['#26386f', '#ff9a5c', '#ffd7a0'], fog: ['#f2b98e', 210, 1050], sun: ['#ffb36e', 2.7, [260, 110, -170]],
+      hemi: ['#ffd2ac', '#4a4630', 1.35], ground: 'grass', kerbs: ['#2a6fdb', '#f4f4f4'],
+    },
+    scenery: [{ type: 'trees', density: 0.55 }, { type: 'rocks', density: 0.3 }, { type: 'lights', density: 0.2 }, { type: 'cones', density: 0.3 }],
+    ctrl: [
+      [-160, 0, 330], [-20, 0, 332], [120, 1, 330], [230, 3, 318], [300, 6, 280], [320, 9, 225],
+      [292, 12, 180], [235, 14, 165], [205, 15, 135], [215, 16, 95], [265, 18, 60], [300, 20, 10],
+      [290, 21, -45], [240, 21, -80], [170, 20, -85], [120, 18, -60], [80, 15, -20], [30, 12, -5],
+      [-25, 10, -25], [-55, 8, -70], [-40, 6, -125], [10, 5, -165], [80, 6, -190], [150, 8, -215],
+      [160, 11, -265], [110, 14, -300], [30, 15, -305], [-50, 13, -290], [-130, 11, -295], [-210, 9, -270],
+      [-260, 7, -215], [-275, 5, -150], [-250, 4, -85], [-290, 3, -30], [-340, 2, 30], [-345, 1, 100],
+      [-300, 0.5, 150], [-250, 0, 200], [-275, 0, 260], [-240, 0, 310],
+    ],
+  },
+  // 7 ── Marina Sprint: short street circuit along the sea front (4 laps). A flat-out quay straight, a sweeping right-hand
+  // turn, a tight switchback through the old town, a hairpin, a zig-zag chicane section and a kink back onto the quay.
+  {
+    id: 'marina', name: 'Marina Sprint', laps: 4, width: 13,
+    theme: {
+      sky: ['#2a7fd4', '#bfe6ff', '#eaf6ff'], fog: ['#cfe8f5', 240, 1200], sun: ['#fff6e0', 2.7, [100, 300, 200]],
+      hemi: ['#d6ecff', '#7a8a8c', 1.7], ground: 'asphalt', kerbs: ['#ff7a1a', '#f4f4f4'],
+    },
+    scenery: [{ type: 'buildings', density: 0.7 }, { type: 'lights', density: 0.6 }, { type: 'trees', density: 0.2 }, { type: 'cones', density: 0.3 }],
+    ctrl: [
+      [-150, 0, 150], [-40, 0, 150], [70, 0, 150], [150, 0, 149], [210, 0, 138], [243, 0, 102], [238, 0, 62], [200, 0, 40], [140, 0, 45], [85, 0, 58],
+      [40, 0, 50], [18, 0, 25], [10, 0, -12], [25, 0, -48], [65, 0, -68], [110, 0, -62], [150, 0, -70], [190, 0, -85], [218, 0, -118], [195, 0, -152], [140, 0, -162],
+      [70, 0, -166], [20, 0, -152], [-25, 0, -176], [-75, 0, -150], [-125, 0, -170], [-170, 0, -148], [-215, 0, -110], [-235, 0, -55], [-225, 0, 5], [-200, 0, 40], [-214, 0, 85], [-196, 0, 128], [-172, 0, 146],
+    ],
+  },
 ];
 
 // ───────────────────────── sampling ─────────────────────────
