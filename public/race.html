@@ -301,7 +301,7 @@ const CAR = {
   // brakes
   brakeMax: 6400, brakeFront: 0.64, hbTorque: 3400,
   // steering & assists
-  steerLock: 0.60, steerSpeedK: 0.052, steerRate: 4.2, steerReturn: 7.5, counterK: 0.42, yawDampK: 1.15, betaSoft: 0.55, betaK: 9.0,
+  steerLock: 0.60, steerSpeedK: 0.052, steerRate: 4.2, steerReturn: 7.5, gripAy: 11, gripSlip: 1.1, slideLock: 0.9, thrRamp: 5, counterK: 0.42, yawDampK: 1.15, betaSoft: 0.55, betaK: 9.0,
   // aero & resistance
   cdA: 0.86, clA: 1.25, aeroFront: 0.44,
   rollShareF: 0.62,
@@ -396,7 +396,7 @@ function newCar() {
   return {
     x: 0, z: 0, y: 0, h: 0, vx: 0, vz: 0, w: 0,
     gear: 1, rpm: CAR.idle, rearLat: 0, shiftT: 0, nextGear: 1, clutchLocked: false, cut: 0, revT: 0, revDir: 0,
-    omF: [0, 0], omR: 0, steerIn: 0, delta: 0, tcCut: 1, tc: true, abs: [false, false],
+    omF: [0, 0], omR: 0, steerIn: 0, delta: 0, thrIn: 0, gripF: 1, tcCut: 1, tc: true, abs: [false, false],
     axF: 0, ayF: 0, pitch: 0, pitchV: 0, roll: 0, rollV: 0, gPitch: 0, gRoll: 0,
     wheels: [0, 1, 2, 3].map(() => ({ Fz: FZ0, fx: 0, fy: 0, slide: 0, kappa: 0, tanA: 0, surf: 0, kerb: false, rot: 0, comp: 0, wx: 0, wz: 0 })),
     q: { idx: -1 }, speed: 0, u: 0, v: 0, beta: 0, thr: 0, brk: 0, hb: 0, slip: 0, offTrack: 0, kerb: 0, events: [], lastShift: 0,
@@ -404,7 +404,7 @@ function newCar() {
 }
 function placeCar(c, TR, x, z, h) {
   c.x = x; c.z = z; c.h = h; c.vx = c.vz = c.w = 0; c.omF[0] = c.omF[1] = c.omR = 0;
-  c.gear = 1; c.shiftT = 0; c.clutchLocked = false; c.steerIn = c.delta = 0; c.pitch = c.pitchV = c.roll = c.rollV = 0; c.axF = c.ayF = 0;
+  c.gear = 1; c.shiftT = 0; c.clutchLocked = false; c.steerIn = c.delta = c.thrIn = 0; c.pitch = c.pitchV = c.roll = c.rollV = 0; c.axF = c.ayF = 0;
   trackQuery(TR, x, z, c.q, -1); c.y = c.q.y;
 }
 // heading (h) that faces along the track at a centreline query
@@ -421,7 +421,8 @@ function stepCar(c, inp, dt, TR, others) {
 
   // ---------- driver intent: W/S map to throttle/brake or (in reverse) brake/throttle
   let thr = 0, brk = 0;
-  const W = inp.thr, S = inp.brk;
+  c.thrIn = inp.thr < c.thrIn ? inp.thr : Math.min(inp.thr, c.thrIn + P.thrRamp * dt);
+  const W = c.thrIn, S = inp.brk;
   if (inp.locked) {
     // grid / countdown: car held, clutch out, throttle revs the engine
     c.vx = c.vz = c.w = 0; c.omF[0] = c.omF[1] = c.omR = 0; u = v = 0;
@@ -441,7 +442,11 @@ function stepCar(c, inp, dt, TR, others) {
   const rate = (Math.abs(st) < 0.01 || st * c.steerIn < 0) ? P.steerReturn : P.steerRate;
   c.steerIn += clamp(st - c.steerIn, -rate * dt, rate * dt);
   const fwd = Math.max(u, 0);
-  const steerMax = P.steerLock / (1 + Math.max(0, fwd - 6) * P.steerSpeedK);
+  // lock never exceeds what the front tyres can use (peak slip angle + the kinematic angle for ~gripAy), so holding a key
+  // corners at the grip limit instead of ploughing; a sliding car (|beta|) gets extra lock to catch it
+  const bodyBeta = u > 2 ? Math.abs(Math.atan2(v, u)) : 0;
+  const gripLock = P.peakLat * P.gripSlip + P.gripAy * c.gripF * L / (Math.max(fwd, 3) * Math.max(fwd, 3)) + P.slideLock * bodyBeta;
+  const steerMax = c.steerMax = Math.min(P.steerLock / (1 + Math.max(0, fwd - 6) * P.steerSpeedK), gripLock);
   const vFrontLat = v + c.w * P.a;
   const betaF = u > 1 ? Math.atan2(vFrontLat, u) : 0;
   const assist = P.counterK * smooth01(u, 3, 10) * (1 - 0.6 * Math.abs(c.steerIn));
@@ -473,7 +478,7 @@ function stepCar(c, inp, dt, TR, others) {
     wl[i].surf = s; if (s === 3) offCount++;
     crrSum += SURF[s].crr * wl[i].Fz;
   }
-  c.offTrack = offCount / 4; c.kerb = kerbCount;
+  c.offTrack = offCount / 4; c.kerb = kerbCount; c.gripF = (SURF[wl[0].surf].grip + SURF[wl[1].surf].grip) / 2;
 
   // ---------- gearbox (automatic) + clutch + engine
   if (c.shiftT > 0) { c.shiftT -= dt; if (c.shiftT <= 0) { c.gear = c.nextGear; c.clutchLocked = false; } }
@@ -1811,7 +1816,9 @@ function onWelcome(m) {
   });
 }
 let building = false, pendingPlace = null;
+const unRle = a => { const o = []; for (let i = 0; i < a.length; i += 2) for (let k = 0; k < a[i + 1]; k++) o.push(a[i]); return o; };
 function loadTrack(trk, after) {
+  if (trk.rle) trk = { ...trk, w: unRle(trk.w), s: unRle(trk.s) }; // server sends w / s run-length encoded
   $('loading').style.display = 'grid'; building = true;
   setTimeout(() => {
     try { buildWorld(trk); } catch (e) { console.error('world build failed', e); }

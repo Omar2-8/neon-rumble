@@ -11,6 +11,9 @@
 //   cars[]:  + thr, brk (brake lights), last (last lap ms), cur (current lap ms), gap (ms to the car ahead), pg (ping)
 //            lap = completed laps (0..lapsTotal); prog = lap + idx/N; pos 0 = not racing
 //   ev:      + {t:'state', st} on every state change; results entries also carry id and laps
+//   Bots (RACE_BOTS, default 3 cars per room, at most 2 bots) fill a room that has fewer humans; they appear in cars[] like any
+//   driver (name 'Bot ...') and are driven by the server along the centreline. `n` and /status count humans only.
+//   track message / welcome.track: w and s are run-length encoded [value, count, ...] (rle: 1); the client expands them.
 //   Also: {t:'pong', c, ts} for pings, {t:'left'} after leave, {t:'full'} / {t:'noroom'} on a failed join.
 const { frame } = require('../../ws');
 const { TRACKS, sampleTrack } = require('./tracks');
@@ -18,6 +21,13 @@ const { TRACKS, sampleTrack } = require('./tracks');
 const TICK_HZ = 60, SEND_HZ = 30;
 const GRID_MS = 3000, COUNT_MS = 3000, RESULTS_MS = 15_000, AFTER_FIRST_MS = 30_000, RACE_MAX_MS = 8 * 60_000;
 const MAX_HUMANS = 8, NEED = 2, EMPTY_ROOM_MS = 60_000, TIMEOUT_MS = 10_000, MAX_BUFFER = 256 * 1024;
+// Bots keep a room playable when it is nearly empty: while at least one human is inside they top it up to BOT_FILL cars (never more
+// than BOT_MAX bots) and leave one by one as humans join. They are not simulated with the tyre model: a bot follows the centreline
+// at a speed limit taken from the corner curvature (RACE_BOTS=0 turns them off; set it in the Render environment).
+const BOT_FILL = process.env.RACE_BOTS === undefined ? 3 : Math.max(0, Math.min(8, Number(process.env.RACE_BOTS) | 0)), BOT_MAX = 2;
+const BOT_NAMES = ['Nova', 'Rex', 'Zed', 'Kira', 'Bolt', 'Echo'], BOT_SKILL = [0.95, 0.86]; // skill scales the cornering speed
+const BOT_AY = 6.6, BOT_VMAX = 62, BOT_ACC = 8, BOT_BRK = 13; // m/s^2 lateral limit, top speed, accel, brake
+const BOT_CONN = { send() {}, _send() {}, _raw() {}, close() {}, socket: { writableLength: 0 } }; // bots have no socket
 const MAX_JUMP = 60;            // m per `st` update; more is treated as a teleport and ignored
 const TP_GRACE_MS = 5000;       // after a server-sent grid/tp, positions near the target are accepted
 const SNAPBACK_MS = 1500;       // a client whose positions keep being rejected is put back where the server has it
@@ -26,7 +36,10 @@ const WIN_BACK = 20, WIN_FWD = 40; // centreline search window (samples)
 const COLORS = ['#ff3b3b', '#1fb6ff', '#ffc531', '#3ee07a', '#c45cff', '#ff8a2a', '#ff4fb4', '#f2f2f2', '#33e0d0', '#9fb4ff', '#b8f03a', '#ff6f61'];
 
 const SAMPLED = TRACKS.map(sampleTrack);
-const TRACK_MSG = SAMPLED.map(t => JSON.stringify({ t: 'track', track: t })); // pre-serialised rotation messages
+// w (road width) and s (surface) are constant over long stretches: they go over the wire run-length encoded as [value, count, ...]
+const rle = a => { const o = []; for (let i = 0; i < a.length;) { let j = i + 1; while (j < a.length && a[j] === a[i]) j++; o.push(a[i], j - i); i = j; } return o; };
+const WIRE = SAMPLED.map(t => ({ ...t, w: rle(t.w), s: rle(t.s), rle: 1 }));
+const TRACK_MSG = WIRE.map(t => JSON.stringify({ t: 'track', track: t })); // pre-serialised rotation messages
 
 const rooms = new Map();   // id -> Room
 const lobby = new Set();   // connections that have not joined a room (receive the room list)
@@ -75,7 +88,7 @@ function makeRoom(id, name, trackIdx) {
   rooms.set(id, room);
   return room;
 }
-const humans = room => room.players.size;
+const humans = room => { let n = 0; for (const p of room.players.values()) if (!p.bot) n++; return n; }; // bots do not count
 const ev = (room, e) => room.events.push(e);
 const feed = (room, msg, c = '#ffffff') => ev(room, { t: 'feed', msg, c });
 const sendAll = (room, obj) => { const data = Buffer.from(typeof obj === 'string' ? obj : JSON.stringify(obj)); for (const p of room.players.values()) p.conn._send(0x1, data); };
@@ -143,7 +156,7 @@ function toWaiting(room, now, msg) {
 function startRace(room, now) {
   setState(room, 'racing', now);
   room.raceStart = now;
-  for (const p of room.players.values()) if (p.racer) { p.lapStart = now; p.prevLapStart = now; p.lap = -1; p.nextCp = 10; }
+  for (const p of room.players.values()) if (p.racer) { p.lapStart = now; p.prevLapStart = now; p.lap = -1; p.nextCp = 10; if (p.bot) botInit(room, p, now); }
   feed(room, 'GO!', '#3ee07a');
 }
 
@@ -190,7 +203,7 @@ function rotate(room, now) {
   room.track = SAMPLED[room.trackIdx];
   room.results = null;
   sendAll(room, TRACK_MSG[room.trackIdx]);
-  if (humans(room) >= NEED) startGrid(room, now);
+  if (room.players.size >= NEED) startGrid(room, now);
   else {
     for (const p of room.players.values()) p.spec = false;
     toWaiting(room, now, `${room.track.name} — waiting for another driver`);
@@ -253,8 +266,9 @@ function track(room, p, now) {
 
 // ───────────────────────── tick ─────────────────────────
 function tickRoom(room, now) {
-  const n = humans(room);
-  for (const p of room.players.values()) if (now - p.lastMsg > TIMEOUT_MS) p.conn.close();
+  syncBots(room, now);
+  const n = room.players.size, hum = humans(room);
+  for (const p of room.players.values()) if (!p.bot && now - p.lastMsg > TIMEOUT_MS) p.conn.close();
   switch (room.st) {
     case 'waiting':
       if (n >= NEED) startGrid(room, now);
@@ -271,6 +285,7 @@ function tickRoom(room, now) {
     }
     case 'racing': {
       const racers = [...room.players.values()].filter(p => p.racer);
+      for (const p of racers) if (p.bot) botDrive(room, p, now);
       if (racers.length < NEED && room.finishCount === 0) {
         toWaiting(room, now, 'Race cancelled — not enough drivers left');
         break;
@@ -284,7 +299,7 @@ function tickRoom(room, now) {
       if (now >= room.stEnd) rotate(room, now);
       break;
   }
-  if (n === 0) { if (!room.emptySince) room.emptySince = now; } else room.emptySince = 0;
+  if (hum === 0) { if (!room.emptySince) room.emptySince = now; } else room.emptySince = 0;
 }
 
 function snapshot(room, now) {
@@ -328,10 +343,10 @@ setInterval(() => {
     tickRoom(room, now);
     if (now - room.lastSend >= 1000 / SEND_HZ - 2) {
       room.lastSend = now;
-      if (!room.players.size) { room.events = []; continue; }
+      if (!humans(room)) { room.events = []; continue; }
       const data = frame(0x1, Buffer.from(JSON.stringify(snapshot(room, now)))); // one frame shared by every client in the room
       for (const p of room.players.values()) {
-        if (p.conn.socket.writableLength > MAX_BUFFER) continue; // slow client: drop this snapshot instead of queueing lag
+        if (p.bot || p.conn.socket.writableLength > MAX_BUFFER) continue; // slow client: drop this snapshot instead of queueing lag
         p.conn._raw(data);
       }
     }
@@ -388,7 +403,7 @@ function join(conn, m, now) {
   }
   p.spec = gridIdx < 0 && (room.st === 'grid' || room.st === 'countdown' || room.st === 'racing');
   const spawn = gridIdx >= 0 ? room.track.grid[gridIdx] : p.spec ? pitSpot(room.track) : freeSlot(room, p);
-  conn.send({ t: 'welcome', id, name: p.name, room: { id: room.id, name: room.name, max: MAX_HUMANS }, track: room.track, ts: now, st: room.st, spec: p.spec ? 1 : 0, spawn });
+  conn.send({ t: 'welcome', id, name: p.name, room: { id: room.id, name: room.name, max: MAX_HUMANS }, track: WIRE[room.trackIdx], ts: now, st: room.st, spec: p.spec ? 1 : 0, spawn });
   if (gridIdx >= 0) { p.racer = true; p.gridPos = gridIdx + 1; place(p, spawn, now, 'grid'); }
   else place(p, spawn, now, 'tp');
   feed(room, `${p.name} joined${p.spec ? ' — spectating until the next race' : ''}`, p.color);
@@ -398,12 +413,83 @@ function join(conn, m, now) {
 function removePlayer(p, why) {
   const room = p.room;
   if (!room.players.delete(p.id)) return;
-  if (p.racer && room.st === 'racing') { // keep their entry for the results table
+  if (p.racer && room.st === 'racing' && !p.bot) { // keep their entry for the results table
     p.prog = progOf(room, p);
     room.gone.push({ id: p.id, n: p.name, c: p.color, fin: p.fin, best: p.best, laps: clamp(p.lap, 0, room.track.laps), prog: p.prog });
   }
-  feed(room, `${p.name} ${why}`, p.color);
-  if (!room.players.size) room.emptySince = Date.now();
+  if (!p.bot) feed(room, `${p.name} ${why}`, p.color);
+  if (!humans(room)) room.emptySince = Date.now();
+}
+
+// ───────────────────────── bots ─────────────────────────
+const BOTP = [];       // per track: speed limit (m/s) at every centreline sample, computed on first use
+function botProfile(room) {
+  if (BOTP[room.trackIdx]) return BOTP[room.trackIdx];
+  const T = room.track, N = T.N, ds = T.len / N, v = new Float32Array(N), P = T.pts;
+  const hd = i => Math.atan2(P[(i + 1) % N][0] - P[i][0], P[(i + 1) % N][2] - P[i][2]);
+  for (let i = 0; i < N; i++) v[i] = Math.min(BOT_VMAX, Math.sqrt(BOT_AY / Math.max(Math.abs(wrapPi(hd((i + 3) % N) - hd((i - 3 + N) % N))) / (6 * ds), 1e-4)));
+  for (let k = 2 * N - 1; k >= 0; k--) { const i = k % N, j = (i + 1) % N; v[i] = Math.min(v[i], Math.sqrt(v[j] * v[j] + 2 * 0.7 * BOT_BRK * ds)); } // brake early enough for every corner
+  for (let k = 0; k < 2 * N; k++) { const i = k % N, j = (i - 1 + N) % N; v[i] = Math.min(v[i], Math.sqrt(v[j] * v[j] + 2 * 5 * ds)); }
+  return (BOTP[room.trackIdx] = v);
+}
+function latOf(T, o) { // signed lateral offset of a car from the centreline (client convention: normal = (-tz, tx))
+  const a = T.pts[o.idx], b = T.pts[(o.idx + 1) % T.N], l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1;
+  return ((o.x - a[0]) * -(b[2] - a[2]) + (o.z - a[2]) * (b[0] - a[0])) / l;
+}
+function addBot(room, now) {
+  const ps = [...room.players.values()], used = new Set(ps.map(p => p.color)), names = new Set(ps.map(p => p.name)), id = nextId++, k = ps.filter(p => p.bot).length;
+  let name = '', j = id; for (let t = 0; t < BOT_NAMES.length && (!name || names.has(name)); t++) name = 'Bot ' + BOT_NAMES[j++ % BOT_NAMES.length];
+  const p = {
+    id, conn: BOT_CONN, room, bot: 1, name, color: COLORS.find(c => !used.has(c)) || COLORS[id % COLORS.length],
+    x: 0, y: 0, z: 0, yw: 0, pt: 0, rl: 0, spd: 0, steer: 0, thr: 0, brk: 0, hb: 0, slip: 0, g: 1, rpm: 900,
+    idx: 0, prog: 0, racer: false, spec: false, ping: 0, fps: 0, joinedAt: now, lastMsg: now, lastReset: 0,
+    tp: null, rejectSince: 0, lastSnap: 0, lastGridSend: 0, missAt: 0,
+    skill: BOT_SKILL[k % BOT_SKILL.length], lane: k % 2 ? 0.25 : -0.25, s: 0, d: 0, v: 0, botT: now,
+  };
+  resetRaceFields(p);
+  room.players.set(id, p);
+  place(p, freeSlot(room, p), now, 'tp');
+}
+// Top the room up with bots (only between races) and drop them as humans arrive; no humans = no bots.
+function syncBots(room, now) {
+  let hum = 0, have = 0;
+  for (const p of room.players.values()) if (p.bot) have++; else hum++;
+  if (!have && (!hum || BOT_FILL <= hum)) return;
+  const want = hum ? Math.max(0, Math.min(BOT_MAX, BOT_FILL - hum, room.track.grid.length - hum)) : 0;
+  if (have === want) return;
+  const idle = room.st === 'waiting' || room.st === 'results';
+  if (have > want && (idle || !hum)) { for (const p of [...room.players.values()]) { if (have <= want) break; if (p.bot) { removePlayer(p, 'left'); have--; } } }
+  else if (have < want && idle) for (; have < want; have++) addBot(room, now);
+}
+function botInit(room, p, now) { // at the green light: find where on the centreline the grid slot is
+  const T = room.track, a = T.pts[p.idx], b = T.pts[(p.idx + 1) % T.N], sx = b[0] - a[0], sz = b[2] - a[2], l2 = sx * sx + sz * sz || 1;
+  p.s = p.idx + clamp(((p.x - a[0]) * sx + (p.z - a[2]) * sz) / l2, 0, 1); p.d = latOf(T, p); p.v = 0; p.botT = now; p.yprev = p.yw;
+}
+function botDrive(room, p, now) {
+  const dt = Math.min(0.05, (now - p.botT) / 1000); p.botT = now;
+  if (dt <= 0) return;
+  const T = room.track, N = T.N, ds = T.len / N, P = T.pts, i0 = Math.floor(p.s) % N, i1 = (i0 + 1) % N, f = p.s - Math.floor(p.s);
+  let vt = botProfile(room)[i0] * p.skill, hw = T.w[i0] / 2 - 1.8, target = p.lane * hw;
+  if (p.fin) vt = Math.min(vt, 25);
+  for (const o of room.players.values()) { // traffic: slow behind a car in my lane and go around it
+    if (o === p || !o.racer || o.fin) continue;
+    const gap = (((o.idx - i0) % N) + N) % N * ds;
+    if (gap < 1 || gap > 16) continue;
+    const ol = latOf(T, o);
+    if (Math.abs(ol - p.d) > 2.7) continue;
+    if (gap < 8) vt = Math.min(vt, Math.max(o.spd, 0) * 0.97);
+    target = ol + (ol > 0 ? -3.2 : 3.2);
+  }
+  p.v = Math.max(0, p.v + clamp(vt - p.v, -BOT_BRK * dt, Math.max(0.5, BOT_ACC * (1 - p.v / 75)) * dt));
+  p.s = (p.s + p.v * dt / ds) % N;
+  p.d += clamp(clamp(target, -hw, hw) - p.d, -3 * dt, 3 * dt);
+  const a = P[i0], b = P[i1], sx = b[0] - a[0], sz = b[2] - a[2], l = Math.hypot(sx, sz) || 1;
+  p.x = a[0] + sx * f - sz / l * p.d; p.z = a[2] + sz * f + sx / l * p.d; p.y = a[1] + (b[1] - a[1]) * f;
+  const yaw = Math.atan2(sx, sz), rate = wrapPi(yaw - p.yprev) / dt; p.yprev = p.yw = yaw;
+  p.steer += (clamp(-rate / Math.max(p.v, 3) * 2.65 / 0.42, -1, 1) - p.steer) * Math.min(1, dt * 12);
+  p.pt = -Math.atan((b[1] - a[1]) / (l || 1)); p.spd = p.v; p.thr = vt > p.v + 0.3 ? 1 : 0.15; p.brk = vt < p.v - 1 ? 1 : 0;
+  p.g = clamp(1 + Math.floor(p.v / 11), 1, 6); p.rpm = 2400 + (p.v % 11) / 11 * 4600;
+  track(room, p, now); // lap / checkpoint credit goes through the same code as for human drivers
 }
 
 // ───────────────────────── messages ─────────────────────────
