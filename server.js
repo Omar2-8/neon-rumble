@@ -2,7 +2,6 @@
 //   /       → game hub (pick a game)
 //   /fps    → Container Yard  (first-person shooter, rooms: FFA / Search & Destroy / Knives Only)
 //   /race   → Apex Rush       (racing, rooms, rotating tracks)
-//   /arena  → Neon Rumble Arena (classic top-down 2D shooter)
 //   /status → live rooms and player counts (JSON)
 // Rooms run themselves: maps rotate and a match starts as soon as two players are in a room. There is no host.
 // Run: npm install   (once, fetches three.js)   then   node server.js      (PORT env var to change the port)
@@ -13,14 +12,13 @@ const os = require('os');
 const zlib = require('zlib');
 const { accept } = require('./ws');
 const sessions = require('./sessions');
-const arena = require('./games/arena');
 const fps = require('./games/fps');
 const race = require('./games/race');
 
 const PORT = +process.env.PORT || 3000;
 const PUB = path.join(__dirname, 'public');
 const THREE_DIR = path.join(__dirname, 'node_modules', 'three', 'build');
-const PAGES = { '/': 'index.html', '/fps': 'fps.html', '/race': 'race.html', '/arena': 'arena.html' };
+const PAGES = { '/': 'index.html', '/fps': 'fps.html', '/race': 'race.html' };
 
 // Static files are read and compressed once (brotli + gzip), then served from memory with an ETag, so a repeat visit is
 // a 304 and a first visit over a slow link downloads about a fifth of the bytes (three.js is over 1 MB raw).
@@ -65,7 +63,7 @@ function safeStatus(game) {
 const server = http.createServer((req, res) => {
   const url = req.url.split('?')[0].replace(/(.)\/+$/, '$1'); // tolerate a trailing slash: /fps/ → /fps
   if (PAGES[url]) return send(req, res, path.join(PUB, PAGES[url]), 'text/html; charset=utf-8', PAGE_CC);
-  if (url === '/session.js') return send(req, res, path.join(PUB, 'session.js'), 'text/javascript; charset=utf-8', PAGE_CC);
+  if (url === '/session.js' || url === '/touch.js') return send(req, res, path.join(PUB, url), 'text/javascript; charset=utf-8', PAGE_CC);
   if (url === '/status') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     return res.end(JSON.stringify({ fps: safeStatus(fps), race: safeStatus(race) }));
@@ -82,8 +80,7 @@ server.on('upgrade', (req, socket) => {
   const conn = accept(req, socket);
   if (!conn) return;
   sessions.claim(sessions.clientId(req), conn); // a second tab of the same browser takes over the first one's session
-  if (req.url.startsWith('/ws/arena')) arena.onConnect(conn);
-  else if (req.url.startsWith('/ws/race')) race.onConnect(conn);
+  if (req.url.startsWith('/ws/race')) race.onConnect(conn);
   else fps.onConnect(conn); // /ws/fps (and anything else)
 });
 
@@ -98,7 +95,7 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`\n  NEON RUMBLE game hub running on port ${PORT}\n`);
   console.log(`  Home (pick a game):  http://localhost:${PORT}`);
   for (const ip of ips) console.log(`  On your network:     http://${ip}:${PORT}`);
-  console.log(`\n  Games:  /fps  Container Yard (shooter)   /race  Apex Rush (racing)   /arena  classic 2D`);
+  console.log(`\n  Games:  /fps  Container Yard (shooter)   /race  Apex Rush (racing)`);
   console.log('  Rooms run themselves: maps rotate and a match starts when 2 players are in a room.');
   console.log('\n  Share a link with friends. Ctrl+C to stop.\n');
 });

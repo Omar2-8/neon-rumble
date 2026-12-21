@@ -232,7 +232,7 @@
     <div id="rpmbar"><u></u><i></i></div>
     <div id="ind"><span id="iTC">TC</span><span id="iABS">ABS</span><span id="iHB">HAND</span><span id="iCAM">CHASE</span></div>
   </div>
-  <div id="bl"><div id="net">–</div><div><kbd>R</kbd> reset &nbsp;<kbd>C</kbd> camera &nbsp;<kbd>T</kbd> traction &nbsp;<kbd>M</kbd> mute &nbsp;<kbd>Esc</kbd> menu</div></div>
+  <div id="bl"><div id="net">–</div><div class="nomob"><kbd>R</kbd> reset &nbsp;<kbd>C</kbd> camera &nbsp;<kbd>T</kbd> traction &nbsp;<kbd>M</kbd> mute &nbsp;<kbd>Esc</kbd> menu</div></div>
   <div id="results" class="panel"></div>
   <div id="pause" class="panel">
     <h2>Paused</h2>
@@ -243,7 +243,7 @@
     <button class="btn" id="bResume">RESUME</button>
     <button class="btn sec" id="bReset">RESET CAR TO TRACK</button>
     <button class="btn red" id="bLeave">LEAVE RACE</button>
-    <div class="hint"><kbd>W</kbd>/<kbd>↑</kbd> throttle · <kbd>S</kbd>/<kbd>↓</kbd> brake / reverse · <kbd>A</kbd><kbd>D</kbd>/<kbd>←</kbd><kbd>→</kbd> steer · <kbd>Space</kbd> handbrake<br>Drift: tap <kbd>Space</kbd> into the corner, then countersteer and feed the throttle.</div>
+    <div class="hint nomob"><kbd>W</kbd>/<kbd>↑</kbd> throttle · <kbd>S</kbd>/<kbd>↓</kbd> brake / reverse · <kbd>A</kbd><kbd>D</kbd>/<kbd>←</kbd><kbd>→</kbd> steer · <kbd>Space</kbd> handbrake<br>Drift: tap <kbd>Space</kbd> into the corner, then countersteer and feed the throttle.</div>
   </div>
 </div>
 
@@ -279,6 +279,7 @@
 <script type="importmap">{ "imports": { "three": "/three/three.module.js", "three/addons/": "/three/addons/" } }</script>
 <script type="module">
 import * as THREE from 'three';
+const TOUCH = NR.touch ? await NR.touch : null; // on-screen controls: null on a desktop
 
 // =====================================================================================================
 // PHYSICS — pure JavaScript (no three.js, no DOM). Fixed step 120 Hz, integrated by the main loop with an accumulator.
@@ -741,8 +742,9 @@ scene.fog = new THREE.Fog('#c9d9e6', 200, 1100);
 const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 4200);
 camera.rotation.order = 'YXZ';
 
-const QUAL = { high: { pr: Math.min(devicePixelRatio, 1.5), sh: 2048, sun: true, lamps: 6, bloom: true }, medium: { pr: 1, sh: 1024, sun: true, lamps: 3, bloom: false }, low: { pr: .75, sh: 0, sun: false, lamps: 0, bloom: false } };
-let gfxPref = localStorage.getItem('ar-gfx') || 'auto', gfx = gfxPref === 'auto' ? 'high' : gfxPref, gfxChangedAt = 0, fpsNow = 60, fpsFrames = 0, fpsT = performance.now(), lowFpsSecs = 0;
+const QUAL = { high: { pr: Math.min(devicePixelRatio, 1.5), sh: 2048, sun: true, lamps: 6, bloom: true }, medium: { pr: 1, sh: 1024, sun: true, lamps: 3, bloom: false }, low: { pr: TOUCH ? 1 : .75, sh: 0, sun: false, lamps: 0, bloom: false } }; // a phone screen has few CSS pixels, .75 of them is a blur
+const AUTO_GFX = TOUCH ? 'low' : 'high'; // where Auto starts
+let gfxPref = localStorage.getItem('ar-gfx') || 'auto', gfx = gfxPref === 'auto' ? AUTO_GFX : gfxPref, gfxChangedAt = 0, fpsNow = 60, fpsFrames = 0, fpsT = performance.now(), lowFpsSecs = 0;
 
 const sky = new THREE.Mesh(new THREE.SphereGeometry(3800, 32, 16), new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, fog: false,
@@ -780,7 +782,7 @@ function buildEnv() {
 // post-processing (High): bloom for lamps, neon, brake lights + vignette
 let composer = null, bloomPass = null;
 const POST = ['postprocessing/EffectComposer', 'postprocessing/RenderPass', 'postprocessing/UnrealBloomPass', 'postprocessing/OutputPass', 'postprocessing/ShaderPass', 'shaders/VignetteShader'];
-Promise.all(POST.map(n => import('three/addons/' + n + '.js'))).then(([{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }, { ShaderPass }, { VignetteShader }]) => {
+if (!TOUCH || gfx === 'high') Promise.all(POST.map(n => import('three/addons/' + n + '.js'))).then(([{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }, { ShaderPass }, { VignetteShader }]) => {
   const c = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 }));
   c.addPass(new RenderPass(scene, camera));
   bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), .35, .45, .9); c.addPass(bloomPass);
@@ -1743,6 +1745,8 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
 const pad = { prev: [] };
+const tp = { s: 0, g: 0, b: 0, h: 0 }; // touch: steer, gas, brake, handbrake
+if (TOUCH) TOUCH.race({ set: (k, v) => { tp[k] = v; }, tap: () => { if (inGame && mySpec && !paused) cycleSpec(1); }, menu: () => togglePause(), cam: () => setCam((cam.mode + 1) % 3), reset: () => requestReset() });
 function readInput() {
   let thr = (keys.has('KeyW') || keys.has('ArrowUp')) ? 1 : 0, brk = (keys.has('KeyS') || keys.has('ArrowDown')) ? 1 : 0;
   let steer = ((keys.has('KeyD') || keys.has('ArrowRight')) ? 1 : 0) - ((keys.has('KeyA') || keys.has('ArrowLeft')) ? 1 : 0);
@@ -1757,6 +1761,7 @@ function readInput() {
     if (inGame) { if (edge(3)) requestReset(); if (edge(5)) setCam((cam.mode + 1) % 3); if (edge(9)) togglePause(); if (mySpec && edge(15)) cycleSpec(1); if (mySpec && edge(14)) cycleSpec(-1); }
     pad.prev = gp.buttons.map(x => x.value || (x.pressed ? 1 : 0));
   }
+  if (TOUCH) { thr = Math.max(thr, tp.g); brk = Math.max(brk, tp.b); hb = hb || !!tp.h; if (tp.s) steer = tp.s; }
   if (paused) return { thr: 0, brk: .35, steer: 0, hb: false, locked: false };
   return { thr, brk, steer, hb, locked: false };
 }
@@ -2124,7 +2129,7 @@ function hudFrame() {
   if (mySpec && inGame) {
     const tgt = specTarget();
     $('spec').style.display = 'block';
-    setHtml('spec', tgt ? `SPECTATING <b>${esc(tgt.info.n)}</b><small>You joined mid-race — you'll start on the grid of the next race · <kbd>←</kbd> <kbd>→</kbd> switch car</small>` : `SPECTATING<small>You'll start on the grid of the next race</small>`);
+    setHtml('spec', tgt ? `SPECTATING <b>${esc(tgt.info.n)}</b><small>You joined mid-race — you'll start on the grid of the next race · ${TOUCH ? 'tap' : '<kbd>←</kbd> <kbd>→</kbd>'} switch car</small>` : `SPECTATING<small>You'll start on the grid of the next race</small>`);
   } else $('spec').style.display = 'none';
   const ping = Math.round(net.rtt);
   setHtml('net', `<b style="color:${ping > 150 ? '#ff6a5a' : ping > 80 ? '#f2c230' : '#4ee68a'}">${ping} ms</b> · ${fpsNow} fps · ${esc(roomMeta ? roomMeta.name : '')}`);
@@ -2164,7 +2169,7 @@ $('selTc').value = car.tc ? '1' : '0';
 $('selCam').value = String(cam.mode); $('iCAM').textContent = CAM_LABEL[cam.mode];
 $('selGfx').value = gfxPref; $('selSnd').value = AU.muted ? '0' : '1';
 $('selCam').onchange = e => setCam(+e.target.value);
-$('selGfx').onchange = e => { gfxPref = e.target.value; localStorage.setItem('ar-gfx', gfxPref); gfx = gfxPref === 'auto' ? 'high' : gfxPref; applyGfx(); };
+$('selGfx').onchange = e => { gfxPref = e.target.value; localStorage.setItem('ar-gfx', gfxPref); gfx = gfxPref === 'auto' ? AUTO_GFX : gfxPref; applyGfx(); };
 $('selSnd').onchange = e => setMuted(e.target.value === '0');
 $('selTc').onchange = e => setTc(e.target.value === '1');
 $('bResume').onclick = () => togglePause(false);
@@ -2178,7 +2183,7 @@ nameEl.value = (localStorage.getItem('cy_name') || '').slice(0, 14);
 function playerName() { const v = nameEl.value.trim().slice(0, 14); if (v) localStorage.setItem('cy_name', v); return v; }
 function join(roomId) {
   if (!wsOpen) { $('err').textContent = 'Not connected to the server yet — retrying…'; return; }
-  initAudio(); $('err').textContent = '';
+  initAudio(); $('err').textContent = ''; if (TOUCH) TOUCH.full();
   joining = true; updateJoinButtons();
   send(roomId ? { t: 'join', name: playerName(), room: roomId } : { t: 'join', name: playerName(), quick: true });
   setTimeout(() => { if (joining) { joining = false; updateJoinButtons(); } }, 4000);
@@ -2296,6 +2301,7 @@ function carEvents() {
   }
 }
 function showDrift(big, small) { const el = $('drift'); el.firstElementChild.textContent = big; el.lastElementChild.textContent = small; el.style.opacity = 1; drift.shownUntil = performance.now() + 1600; }
+const KEY_R = `<kbd>${TOUCH ? 'RESET' : 'R'}</kbd>`;
 function driftAndWatch(dt) {
   const c = car, now = performance.now();
   const locked = roomSt === 'grid' || roomSt === 'countdown';
@@ -2313,7 +2319,7 @@ function driftAndWatch(dt) {
   $('warn').style.display = watch.wrong > .8 && roomSt === 'racing' ? 'block' : 'none';
   const tryingToMove = (c.thr > .5 || c.brk > .5) && !locked;
   watch.stuck = tryingToMove && c.speed < 1.5 ? watch.stuck + dt : Math.max(0, watch.stuck - dt * 2);
-  const hint = watch.stuck > 3 ? 'Stuck? Press <kbd>R</kbd> to reset to the track' : watch.wrong > 5 ? 'Turn around — or press <kbd>R</kbd> to reset facing the right way' : c.offTrack > .7 && c.speed < 6 && tryingToMove ? 'Off the track — press <kbd>R</kbd> to reset' : '';
+  const hint = watch.stuck > 3 ? `Stuck? Press ${KEY_R} to reset to the track` : watch.wrong > 5 ? `Turn around — or press ${KEY_R} to reset facing the right way` : c.offTrack > .7 && c.speed < 6 && tryingToMove ? `Off the track — press ${KEY_R} to reset` : '';
   $('hint').style.display = hint ? 'block' : 'none'; if (hint) setHtml('hintTxt', hint);
 }
 $('hint').firstElementChild.id = 'hintTxt';

@@ -11,7 +11,6 @@ A small Node.js multiplayer game hub, with no framework and one dependency (`thr
 | `/` | Hub (pick a game) | `server.js` | `public/index.html` |
 | `/fps` | Container Yard, first-person shooter (rooms: FFA, Search & Destroy, Knives Only) | `games/fps/` | `public/fps.html` |
 | `/race` | Apex Rush, racing with rotating tracks | `games/race/` | `public/race.html` |
-| `/arena` | Classic top-down 2D shooter | `games/arena.js` | `public/arena.html` |
 | `/status` | JSON with live rooms and player counts | `server.js` | none |
 
 - `ws.js` is a hand-written WebSocket (RFC 6455, text frames). Do not add a WebSocket library.
@@ -31,7 +30,7 @@ A small Node.js multiplayer game hub, with no framework and one dependency (`thr
 - Keep payloads small: short JSON keys (the existing snapshots use `x`, `y`, `hp`...), rounded numbers (`r2`, `r1`), no fields the client does not use.
 - Build a broadcast once and share it: `frame(0x1, Buffer.from(JSON.stringify(msg)))`, then `conn._raw(frame)` for each client. Never stringify or copy per client in a loop.
 - Keep the slow-client check (`socket.writableLength > MAX_BUFFER` means drop this snapshot). Never queue snapshots for a slow client.
-- Do not add work to the per-tick loops (fps wakes at 64 Hz and broadcasts at 32 Hz; race and arena simulate at 60 Hz and broadcast at 30 Hz) unless it is needed. No allocation-heavy code, no `JSON.parse(JSON.stringify())` cloning, no sorting every tick.
+- Do not add work to the per-tick loops (fps wakes at 64 Hz and broadcasts at 32 Hz; race simulates at 60 Hz and broadcasts at 30 Hz) unless it is needed. No allocation-heavy code, no `JSON.parse(JSON.stringify())` cloning, no sorting every tick.
 - Do not raise tick rates or send rates, and do not add new periodic timers, without measuring.
 - Static files go through `send()` in `server.js` (in-memory cache, brotli/gzip, ETag). Add new static routes through it. Do not use `fs.readFileSync` per request.
 - Client side: keep the adaptive graphics (`gfx` low/high) working and keep the default pixel ratio at or below 1.5. Do not add dependencies, large assets or web fonts. Keep pages light: they are served over a slow link.
@@ -41,6 +40,7 @@ A small Node.js multiplayer game hub, with no framework and one dependency (`thr
 
 - A browser has one client id (`localStorage['nr-cid']`), sent as `?cid=` on the WebSocket URL. The newest tab takes the session; the older tab gets `{t:'replaced'}` and shows "Use this tab".
 - Any new page or game that opens a WebSocket must load `/session.js`, connect with `NR.wsUrl('/ws/<game>')`, and handle `replaced` by showing `NR.showReplaced(...)` immediately. Do not wait for the close frame: Render's proxy can hold it back.
+- Phones and tablets: `session.js` loads `public/touch.js` (on-screen controls and small-screen HUD) only when the main pointer is a finger. Keep touch code and touch CSS in that file so a desktop never downloads it, and add no per-frame work for it.
 - Do not add a second connection per browser (no extra sockets for chat or stats). Reuse the game socket.
 
 ## Git and review workflow

@@ -335,9 +335,9 @@
     <div id="srvinfo"></div>
     <div class="row"><label>Graphics</label><select id="gfxSel"><option value="auto">Auto (lowers if FPS drops)</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low (fastest)</option></select></div>
     <div class="row"><label>Start weapon</label><select id="loSel"></select></div>
-    <div class="row"><label>Mouse DPI</label><input class="dpiIn" type="number" min="100" max="32000" step="50"></div>
+    <div class="row nomob"><label>Mouse DPI</label><input class="dpiIn" type="number" min="100" max="32000" step="50"></div>
     <div class="row"><label>Sensitivity <b class="sensVal"></b></label><input class="sensIn" type="range" min="0.2" max="4" step="0.05"></div>
-    <div class="hint sensHint"></div>
+    <div class="hint sensHint nomob"></div>
     <button id="resume">RESUME</button>
     <button id="muteBtn" class="sec"></button>
     <button id="leaveBtn" class="leave">LEAVE ROOM</button>
@@ -355,7 +355,7 @@
     </div>
     <form id="f" autocomplete="off"><label for="name">CALLSIGN</label><input id="name" maxlength="14" placeholder="Your name" autocomplete="off" spellcheck="false"></form>
     <div id="lo"><label>STARTING WEAPON</label><div id="lochips"></div></div>
-    <div id="ms"><label>MOUSE</label><span>DPI</span><input class="dpiIn" type="number" min="100" max="32000" step="50"><span>SENS</span><input class="sensIn" type="range" min="0.2" max="4" step="0.05"><b class="sensVal"></b><div class="sensHint"></div></div>
+    <div id="ms" class="nomob"><label>MOUSE</label><span>DPI</span><input class="dpiIn" type="number" min="100" max="32000" step="50"><span>SENS</span><input class="sensIn" type="range" min="0.2" max="4" step="0.05"><b class="sensVal"></b><div class="sensHint"></div></div>
     <div id="err"></div>
     <div class="mcards">
       <div class="glass mcard ffa" data-mode="ffa">
@@ -381,7 +381,7 @@
       </div>
     </div>
     <div class="cols">
-      <div class="glass box"><h3>ARSENAL</h3>
+      <div class="glass box nomob"><h3>ARSENAL</h3>
         <div class="arsenal">
           <div><b>Glock 17</b>Accurate semi-auto</div>
           <div><b>Colt Python</b>Heavy revolver</div>
@@ -415,13 +415,14 @@
         </div>
       </div>
     </div>
-    <div class="foot">A match starts as soon as two players are in the same room · maps rotate after every match · <a href="/arena">2D arena mode</a></div>
+    <div class="foot">A match starts as soon as two players are in the same room · maps rotate after every match</div>
   </div>
 </div>
 
 <script type="importmap">{ "imports": { "three": "/three/three.module.js", "three/addons/": "/three/addons/" } }</script>
 <script type="module">
 import * as THREE from 'three';
+const TOUCH = NR.touch ? await NR.touch : null; // on-screen controls: null on a desktop
 
 const $ = id => document.getElementById(id);
 let ws = null, myId = null, myLife = 0, WEAPONS = [], MAP = null, MAPS = [], TEAMS = [], joinName = '', myTeam = -1, wpKey = '';
@@ -457,9 +458,10 @@ camera.rotation.order = 'YXZ';
 const vmScene = new THREE.Scene();
 const vmCam = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.01, 10);
 // ---- graphics quality: High = sharp + soft shadows + lamp lights; Medium = 1x resolution, smaller shadows, no lamp lights; Low = no shadows, 0.75x resolution
-const QUAL = { high: { pr: Math.min(devicePixelRatio, 1.5), sh: 2048, sun: true, lamps: true }, medium: { pr: 1, sh: 1024, sun: true, lamps: false }, low: { pr: .75, sh: 0, sun: false, lamps: false } };
+const QUAL = { high: { pr: Math.min(devicePixelRatio, 1.5), sh: 2048, sun: true, lamps: true }, medium: { pr: 1, sh: 1024, sun: true, lamps: false }, low: { pr: TOUCH ? 1 : .75, sh: 0, sun: false, lamps: false } }; // a phone screen has few CSS pixels, .75 of them is a blur
+const AUTO_GFX = TOUCH ? 'low' : 'high'; // where Auto starts
 const lampLights = [];
-let gfxPref = localStorage.getItem('cy-gfx') || 'auto', gfx = gfxPref === 'auto' ? 'high' : gfxPref, gfxChangedAt = 0, fps = 60, fpsFrames = 0, fpsT = performance.now(), lowFpsSecs = 0;
+let gfxPref = localStorage.getItem('cy-gfx') || 'auto', gfx = gfxPref === 'auto' ? AUTO_GFX : gfxPref, gfxChangedAt = 0, fps = 60, fpsFrames = 0, fpsT = performance.now(), lowFpsSecs = 0;
 function applyGfx() {
   const q = QUAL[gfx];
   renderer.setPixelRatio(q.pr); renderer.setSize(innerWidth, innerHeight);
@@ -522,7 +524,7 @@ function buildEnv() {
 // High quality: bloom on bright things (muzzle flash, explosions, lamps) and a soft vignette
 let composer = null, bloomPass = null;
 const POST = ['postprocessing/EffectComposer', 'postprocessing/RenderPass', 'postprocessing/UnrealBloomPass', 'postprocessing/OutputPass', 'postprocessing/ShaderPass', 'shaders/VignetteShader'];
-Promise.all(POST.map(n => import('three/addons/' + n + '.js'))).then(([{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }, { ShaderPass }, { VignetteShader }]) => {
+if (!TOUCH || gfx === 'high') Promise.all(POST.map(n => import('three/addons/' + n + '.js'))).then(([{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }, { ShaderPass }, { VignetteShader }]) => {
   const c = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 }));
   c.addPass(new RenderPass(scene, camera));
   const vm = new RenderPass(vmScene, vmCam); vm.clear = false; vm.clearDepth = true; c.addPass(vm);
@@ -1370,6 +1372,7 @@ const R = .35, STEP = .55, HEIGHT = 1.8, EYE = 1.62, GRAV = 20, JUMP = 6.9, SPEE
 const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
 const vmMouse = { x: 0, y: 0 }, vmSway = { x: 0, y: 0 };
 const keys = {}; let trigger = false, triggerFresh = false, aiming = false, locked = false;
+const tp = { f: 0, s: 0 }; // touch stick: forward, side (stays 0 on a desktop)
 const wpn = { cur: 0, last: 1, ammo: [], reloadUntil: 0, reloadW: 0, switchUntil: 0, lastShot: 0, kick: 0, burstLeft: 0 };
 let vmGun = null, vmMuzzle = null, bob = 0, fov = 78, shake = 0, deathCam = null;
 
@@ -1421,7 +1424,7 @@ function updateSelf(dt, now) {
   }
   const W = WEAPONS[wpn.cur], held = !moveLocked(); // S&D freeze time and planting / defusing hold you in place (looking around still works)
   const f = new THREE.Vector3(-Math.sin(me.yaw), 0, -Math.cos(me.yaw)), r = new THREE.Vector3(Math.cos(me.yaw), 0, -Math.sin(me.yaw));
-  const fw = held ? (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) : 0, sd = held ? (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0) : 0;
+  const fw = held ? (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) + tp.f : 0, sd = held ? (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0) + tp.s : 0;
   const hs = Math.hypot(me.vel.x, me.vel.z), wantC = !!keys.KeyC;
   let sliding = now < me.slideUntil;
   // slide: tap crouch while sprinting
@@ -1719,15 +1722,17 @@ addEventListener('keyup', e => { keys[e.code] = false; if (e.code === 'Tab') $('
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; trigger = aiming = false; sendUse(false); });
 canvas.addEventListener('click', () => { if (myId && !locked) lock(); });
 function lock() { // raw input (no OS acceleration or cursor re-centring jumps); browsers that refuse the option get the plain lock
+  if (TOUCH) { TOUCH.full(); setLocked(true); return; } // fingers need no pointer lock: 'locked' just means the match has the controls
   const plain = () => { try { const q = canvas.requestPointerLock(); if (q && q.catch) q.catch(() => {}); } catch { } };
   try { const p = canvas.requestPointerLock({ unadjustedMovement: true }); if (p && p.catch) p.catch(plain); } catch { plain(); }
 }
-document.addEventListener('pointerlockchange', () => {
-  locked = document.pointerLockElement === canvas;
+document.addEventListener('pointerlockchange', () => setLocked(document.pointerLockElement === canvas));
+function setLocked(on) {
+  locked = on;
   $('pause').style.display = locked || !myId ? 'none' : 'block';
-  if (!locked) { trigger = aiming = false; for (const k in keys) keys[k] = false; sendUse(false); }
+  if (!locked) { trigger = aiming = false; tp.f = tp.s = 0; for (const k in keys) keys[k] = false; sendUse(false); }
   if (!locked && myId) syncMenus(latest);
-});
+}
 // mouse: turn speed is normalised by the player's own DPI (800 DPI at 1.00x = the original feel), so the same hand movement turns the same on any mouse without touching OS settings
 let mDpi = 800, mSens = 1, mRad = .0022;
 function setMouse(dpi, sens) {
@@ -1743,7 +1748,7 @@ for (const e of document.querySelectorAll('.dpiIn')) e.addEventListener('change'
 for (const e of document.querySelectorAll('.sensIn')) e.addEventListener('input', () => setMouse(mDpi, +e.value));
 setMouse(+localStorage.getItem('cy-dpi') || 800, +localStorage.getItem('cy-sens') || 1);
 addEventListener('mousemove', e => {
-  if (!locked || !me.alive) return;
+  if (TOUCH || !locked || !me.alive) return;
   const dx = e.movementX, dy = e.movementY;
   if (!(Math.abs(dx) < 800 && Math.abs(dy) < 800)) return; // a pointer-lock glitch on a very fast flick reports a huge jump: ignore it instead of slamming the view to the top or bottom
   const sens = mRad * Math.min(1, fov / 78);
@@ -1751,7 +1756,7 @@ addEventListener('mousemove', e => {
   me.yaw -= dx * sens; me.pitch = Math.max(-1.55, Math.min(1.55, me.pitch - dy * sens));
 });
 addEventListener('mousedown', e => {
-  if (!locked) return;
+  if (TOUCH || !locked) return;
   if (!me.alive) { if (e.button === 0 && sndOn()) cycleSpec(); return; } // dead in S&D: click switches the teammate you watch
   if (e.button === 0) { trigger = true; triggerFresh = true; }
   if (e.button === 2) { if (WEAPONS[wpn.cur] && WEAPONS[wpn.cur].melee) throwKnife(performance.now()); else aiming = true; }
@@ -1764,13 +1769,29 @@ addEventListener('wheel', e => {
   switchTo(a[((k < 0 ? 0 : k) + (e.deltaY > 0 ? 1 : -1) + a.length) % a.length]);
 });
 
+// touch: the same actions as the keys and mouse buttons above
+if (TOUCH) {
+  const act = f => () => { if (locked && me.alive) f(performance.now()); };
+  TOUCH.fps({
+    move: (x, y, run) => { const on = locked; tp.s = on ? x : 0; tp.f = on ? y : 0; keys.ShiftLeft = on && run; },
+    look: (dx, dy) => { if (!locked || !me.alive) return; const k = .0055 * mSens * Math.min(1, fov / 78); vmMouse.x += dx * 2; vmMouse.y += dy * 2; me.yaw -= dx * k; me.pitch = Math.max(-1.55, Math.min(1.55, me.pitch - dy * k)); },
+    fire: on => { if (!on) trigger = false; else if (locked && me.alive) trigger = triggerFresh = true; else if (locked && sndOn()) cycleSpec(); },
+    key: (c, on) => { if (on && !locked) return; keys[c] = on; if (c === 'Space' && on) keys.KeyC = false; if (c === 'KeyE') sendUse(on); },
+    aim: act(now => { if (WEAPONS[wpn.cur] && WEAPONS[wpn.cur].melee) { aiming = false; throwKnife(now); } else aiming = !aiming; }),
+    duck: act(() => { const slide = me.sprint; keys.KeyC = !keys.KeyC; if (slide) setTimeout(() => { keys.KeyC = false; }, 200); }),
+    reload: act(startReload), nade: k => act(now => startNade(k, now))(), last: act(() => switchTo(wpn.last)), pick: i => act(() => switchTo(avail()[i]))(),
+    tap: () => { if (locked && !me.alive && sndOn()) cycleSpec(); },
+    board: on => { $('board').style.display = on ? 'block' : 'none'; }, menu: () => setLocked(!locked),
+  });
+}
+
 // pause menu
 $('resume').onclick = () => lock();
 $('muteBtn').onclick = () => setMuted(!muted);
 $('muteStart').onclick = e => { e.preventDefault(); setMuted(!muted); };
 $('leaveBtn').onclick = () => leaveRoom();
 $('gfxSel').value = gfxPref;
-$('gfxSel').onchange = e => { gfxPref = e.target.value; localStorage.setItem('cy-gfx', gfxPref); gfx = gfxPref === 'auto' ? 'high' : gfxPref; lowFpsSecs = 0; applyGfx(); };
+$('gfxSel').onchange = e => { gfxPref = e.target.value; localStorage.setItem('cy-gfx', gfxPref); gfx = gfxPref === 'auto' ? AUTO_GFX : gfxPref; lowFpsSecs = 0; applyGfx(); };
 const MODE_NAME = { ffa: 'Free-for-all', snd: 'Search & Destroy', knife: 'Knives Only' }, MODE_CHIP = { ffa: 'FFA', snd: 'S&D', knife: 'KNIVES' };
 const modeName = () => (ROOM && ROOM.modeName) || MODE_NAME[roomMode()] || 'Free-for-all';
 function syncMenus(m) {
@@ -1899,7 +1920,7 @@ function onMessage(m) {
   } else if (m.t === 'left') { if (myId) exitToStart(''); }
   else if (m.t === 'full' || m.t === 'noroom') {
     const msg = m.t === 'full' ? 'That room is full — pick another room or use quick join.' : 'That room has closed — pick another room or use quick join.';
-    if (rejoin || myId) exitToStart(msg); else { $('err').textContent = msg; if (document.pointerLockElement) document.exitPointerLock(); }
+    if (rejoin || myId) exitToStart(msg); else { $('err').textContent = msg; if (TOUCH) setLocked(false); if (document.pointerLockElement) document.exitPointerLock(); }
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'rooms' }));
   }
 }
@@ -1919,6 +1940,7 @@ function onWelcome(m) {
   $('start').style.display = 'none'; $('hud').style.display = 'block'; $('lost').style.display = 'none'; $('err').textContent = '';
   $('lost').firstElementChild.textContent = 'Connection lost — reconnecting…';
   $('pause').style.display = locked ? 'none' : 'block';
+  if (TOUCH) TOUCH.mode(roomMode());
 }
 // Esc → LEAVE ROOM: tell the server, then tidy everything up and show the room picker again (no reload)
 function leaveRoom() {
@@ -1933,6 +1955,7 @@ function exitToStart(msg) {
   for (const f of fx) { f.parent.remove(f.obj); if (!f.obj.isSprite) f.obj.geometry.dispose(); if (!f.obj.userData.keep) f.obj.material.dispose(); } fx.length = 0;
   for (const id of ['hud', 'lost', 'death', 'results', 'board', 'pause']) $(id).style.display = 'none';
   $('start').style.display = ''; $('err').textContent = msg || '';
+  if (TOUCH) setLocked(false);
   if (document.pointerLockElement) document.exitPointerLock();
   if (connected()) ws.send(JSON.stringify({ t: 'rooms' }));
   updateRainAudio(); renderRooms(true);
@@ -2227,7 +2250,7 @@ function updateHud(now) {
   hpTrail = hp >= hpTrail ? hp : hpTrail + (hp - hpTrail) * .05; $('hpbar').querySelector('s').style.width = hpTrail + '%';
   $('stance').textContent = !me.alive ? '' : me.mantle ? 'VAULT' : moveLocked() ? (myAct() ? (myAct().kind === 'defuse' ? 'DEFUSING' : 'PLANTING') : 'HOLD') : now < me.slideUntil ? 'SLIDE' : me.sprint ? 'SPRINT' : me.crouch > .5 ? 'CROUCH' : '';
   $('lowhp').style.opacity = me.alive && hp <= 30 ? .6 + Math.sin(now / 200) * .3 : 0;
-  $('wname').textContent = W.name + (W.melee ? ' · right-click throws' : W.burst ? ' · burst' : W.auto ? ' · auto' : '');
+  $('wname').textContent = W.name + (W.melee ? (TOUCH ? ' · AIM throws' : ' · right-click throws') : W.burst ? ' · burst' : W.auto ? ' · auto' : '');
   const reloading = now < wpn.reloadUntil;
   $('ammo').innerHTML = W.melee ? `${mine ? mine.kn : 0} <small>/ ${W.throws} throws</small>` : reloading ? '<small>RELOADING</small>' : `${wpn.ammo[wpn.cur]} <small>/ ${W.mag}</small>`;
   $('ammo').style.color = (W.melee ? mine && mine.kn === 0 : wpn.ammo[wpn.cur] === 0) ? '#ff5b4b' : '#fff';
@@ -2310,7 +2333,7 @@ function updateHud(now) {
   if (specOn) {
     const t = specTarget();
     $('specname').innerHTML = t ? `<span style="color:${pcol(t)}">${esc(t.n)}</span> <span style="font-size:14px;color:var(--dim)">${t.hp} HP</span>` : 'NO TEAMMATES ALIVE';
-    $('spechint').textContent = t ? (specMates().length > 1 ? 'Click to switch player · you play again next round' : 'You play again next round') : 'Waiting for the round to end';
+    $('spechint').textContent = t ? (specMates().length > 1 ? (TOUCH ? 'Tap' : 'Click') + ' to switch player · you play again next round' : 'You play again next round') : 'Waiting for the round to end';
   }
   // ---- scoreboard + results ----
   if ($('board').style.display === 'block') $('board').innerHTML = boards([...latest.p].sort((a, b) => b.k - a.k || a.d - b.d), 'SCOREBOARD', true, rd);
@@ -2615,7 +2638,7 @@ function updateSd(now, dt) {
   const act = sd && sd.act, kind = useKind();
   const showPrompt = !!kind && !(act && act.id === myId);
   $('useprompt').style.display = showPrompt ? 'block' : 'none';
-  if (showPrompt) $('usetxt').innerHTML = kind === 'plant' ? `Hold <kbd>E</kbd> to plant the bomb${siteAt(me.pos) ? ' · site ' + esc(siteAt(me.pos).n) : ''}` : 'Hold <kbd>E</kbd> to defuse the bomb';
+  if (showPrompt) $('usetxt').innerHTML = kind === 'plant' ? `Hold <kbd>${TOUCH ? 'USE' : 'E'}</kbd> to plant the bomb${siteAt(me.pos) ? ' · site ' + esc(siteAt(me.pos).n) : ''}` : `Hold <kbd>${TOUCH ? 'USE' : 'E'}</kbd> to defuse the bomb`;
   const showAct = !!act && (act.id === myId || nm(act.id).tm === myTeam);
   $('usebar').style.display = showAct ? 'block' : 'none';
   if (showAct) {

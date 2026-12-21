@@ -24,5 +24,7 @@
     document.body.appendChild(d);
   }
 
-  window.NR = { cid, showReplaced, wsUrl: path => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${path}?cid=${encodeURIComponent(cid)}` };
+  // phones and tablets get on-screen controls; a desktop never requests the file. Resolves to the module, or null if it failed to load
+  const touch = matchMedia('(pointer: coarse)').matches ? import('/touch.js').catch(() => null) : null;
+  window.NR = { cid, touch, showReplaced, wsUrl: path => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${path}?cid=${encodeURIComponent(cid)}` };
 })();
